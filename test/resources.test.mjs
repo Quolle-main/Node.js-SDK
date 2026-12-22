@@ -218,6 +218,18 @@ test("domains: status, tracking, tracking domain and sharing the DNS records", a
   assert.deepEqual(calls[5].body, { email: "it@acme.com" });
 });
 
+test("contacts.create returns both shapes the API sends", async () => {
+  global.fetch = async () => new Response(JSON.stringify({ duplicate: true, contact: { id: "c9", email: "a@acme.com" } }), { status: 200, headers: { "content-type": "application/json" } });
+  const dup = await client().contacts.create("l1", { email: "a@acme.com" });
+  assert.equal(dup.duplicate, true);
+  assert.equal(dup.contact.id, "c9");
+  const warning = { code: "possible_typo", message: "Did you mean a@gmail.com?", suggestion: "a@gmail.com", confidence: "certain" };
+  global.fetch = async () => new Response(JSON.stringify({ id: "c1", email: "a@gamil.com", warning }), { status: 201, headers: { "content-type": "application/json" } });
+  const added = await client().contacts.create("l1", { email: "a@gamil.com" });
+  assert.equal(added.duplicate, undefined);
+  assert.deepEqual(added.warning, warning);
+});
+
 // ── On the wire: a real HTTP server ───────────────────────────────────────────
 const realFetch = globalThis.fetch;
 async function withServer(handler, fn) {

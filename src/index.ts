@@ -28,6 +28,7 @@ export type {
   ContactPage,
   CreateContactParams,
   CreatedContact,
+  ContactWarning,
   ConsentSource,
   ImportContactsParams,
   ImportContactsResult,

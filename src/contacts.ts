@@ -61,9 +61,13 @@ export class ContactsResource {
   }
 
   /**
-   * Add a contact to a list. An address already on the account is added to the
-   * list and returned with `duplicate: true`. With double opt-in on, the contact
-   * stays `pending` until they confirm.
+   * Add a contact to a list. An address already on the account but not on this
+   * list is added to it. One already on this list is left as it is, and comes
+   * back as `{ duplicate: true, contact }`. With double opt-in on, a new contact
+   * stays `pending` until they confirm. `warning` flags a likely mistyped address.
+   *
+   *   const r = await quolle.contacts.create(listId, { email });
+   *   const contact = r.duplicate ? r.contact : r;
    */
   async create(listId: string, params: CreateContactParams): Promise<CreatedContact> {
     return this.client.call("POST", `/v1/contacts/${enc(listId)}`, { body: params });

@@ -2,6 +2,11 @@
 
 All notable changes to this package. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.0.1 — 2026-12-22
+
+### Fixed
+- `contacts.create`: the type now matches what the API sends. An address already on that list comes back as `{ duplicate: true, contact }` (nothing changed); otherwise the contact itself. `warning`, set for a likely mistyped address, is an object (`code`, `message`, `suggestion`, `confidence`), not a string. New type `ContactWarning`.
+
 ## 1.0.0 — 2026-12-22
 
 The SDK now covers the whole public API, not just sending. Nothing that worked in 0.4 changes.

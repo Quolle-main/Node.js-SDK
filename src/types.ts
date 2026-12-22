@@ -324,13 +324,23 @@ export interface CreateContactParams {
   metadata?: Record<string, unknown>;
 }
 
-export interface CreatedContact extends Contact {
-  /** True when the address was already on the account; the existing contact is returned. */
-  duplicate?: boolean;
-  confirmationSent?: boolean;
-  /** Set when the domain looks misspelled (e.g. `gamil.com`). */
-  warning?: string;
+/** Set when an address looks mistyped (e.g. `gamil.com`). The contact is still created. */
+export interface ContactWarning {
+  code: "possible_typo" | string;
+  message: string;
+  suggestion: string;
+  /** `"certain"` for a known misspelling. */
+  confidence: string;
 }
+
+/**
+ * What `contacts.create` returns: the contact, when the call added it (new, or
+ * an existing contact joining this list); or `{ duplicate: true, contact }`
+ * when the address was already on this list and nothing changed.
+ */
+export type CreatedContact =
+  | (Contact & { duplicate?: undefined; confirmationSent?: boolean; warning?: ContactWarning })
+  | { duplicate: true; contact: Contact };
 
 /** How the people in an import agreed to hear from you. Required: bought or scraped lists can't be imported. */
 export type ConsentSource = "signup_form" | "customers" | "event" | "other_opt_in";

@@ -12,7 +12,7 @@ import { CampaignsResource } from "./campaigns";
 import { AutomationsResource } from "./automations";
 import { TemplatesResource } from "./templates";
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.0.1";
 
 /** Query-string values; `undefined` and `null` are left out. */
 export type Query = Record<string, string | number | boolean | undefined | null>;

@@ -32,6 +32,39 @@ export class DomainsResource {
     return this.client.request("POST", `/v1/domains/${enc(id)}/recheck`);
   }
 
+  /** Verification state of one domain, without checking DNS again. */
+  async status(id: string): Promise<Record<string, unknown>> {
+    return this.client.request("GET", `/v1/domains/${enc(id)}/status`);
+  }
+
+  /** Turn open and click tracking on or off for mail from this domain. */
+  async setTracking(id: string, enabled: boolean): Promise<Record<string, unknown>> {
+    return this.client.request("PATCH", `/v1/domains/${enc(id)}/tracking`, { enabled });
+  }
+
+  /**
+   * Serve tracked links from your own subdomain (e.g. `links.acme.com`)
+   * instead of Quolle's. Returns the CNAME to publish; then `verifyTrackingDomain()`.
+   */
+  async setTrackingDomain(id: string, trackingDomain: string): Promise<Record<string, unknown>> {
+    return this.client.request("PUT", `/v1/domains/${enc(id)}/tracking-domain`, { trackingDomain });
+  }
+
+  /** Check the tracking domain's DNS now. */
+  async verifyTrackingDomain(id: string): Promise<Record<string, unknown>> {
+    return this.client.request("POST", `/v1/domains/${enc(id)}/tracking-domain/verify`);
+  }
+
+  /** Go back to Quolle's own tracking domain. */
+  async removeTrackingDomain(id: string): Promise<Record<string, unknown>> {
+    return this.client.request("DELETE", `/v1/domains/${enc(id)}/tracking-domain`);
+  }
+
+  /** Email the DNS records to whoever manages DNS, with an optional note. */
+  async shareRecords(id: string, params: { email: string; message?: string }): Promise<Record<string, unknown>> {
+    return this.client.request("POST", `/v1/domains/${enc(id)}/share-records`, params);
+  }
+
   /** Remove a domain. Mail can no longer be sent from it. */
   async remove(id: string): Promise<{ message: string }> {
     return this.client.request("DELETE", `/v1/domains/${enc(id)}`);

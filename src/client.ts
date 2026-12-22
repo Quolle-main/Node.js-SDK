@@ -3,8 +3,31 @@ import { EmailsResource } from "./emails";
 import { WebhooksResource } from "./webhooks";
 import { DomainsResource } from "./domains";
 import { ApiKeysResource } from "./apiKeys";
+import { ContactsResource } from "./contacts";
+import { SegmentsResource } from "./segments";
+import { TopicsResource } from "./topics";
+import { SuppressionsResource } from "./suppressions";
+import { BlocklistResource } from "./blocklist";
+import { CampaignsResource } from "./campaigns";
+import { AutomationsResource } from "./automations";
+import { TemplatesResource } from "./templates";
 
-export const VERSION = "0.4.0";
+export const VERSION = "1.0.0";
+
+/** Query-string values; `undefined` and `null` are left out. */
+export type Query = Record<string, string | number | boolean | undefined | null>;
+
+/** Options for {@link Quolle.call}, the request method every resource uses. */
+export interface CallOptions {
+  /** JSON body. */
+  body?: unknown;
+  /** Multipart body (file uploads). Takes the place of `body`. */
+  form?: FormData;
+  query?: Query;
+  headers?: Record<string, string>;
+  /** `"text"` returns the raw body (e.g. CSV) instead of parsing JSON. */
+  responseType?: "json" | "text";
+}
 
 export class Quolle {
   private readonly apiKey: string;
@@ -17,6 +40,16 @@ export class Quolle {
   readonly webhooks: WebhooksResource;
   readonly domains: DomainsResource;
   readonly apiKeys: ApiKeysResource;
+  /** Contact lists and the contacts on them, including CSV import. */
+  readonly contacts: ContactsResource;
+  readonly segments: SegmentsResource;
+  readonly topics: TopicsResource;
+  readonly suppressions: SuppressionsResource;
+  readonly blocklist: BlocklistResource;
+  /** Marketing campaigns (the API's `/v1/broadcasts`). */
+  readonly campaigns: CampaignsResource;
+  readonly automations: AutomationsResource;
+  readonly templates: TemplatesResource;
 
   /**
    * @param apiKeyOrConfig  An API key string, or a config object. If omitted,
@@ -52,6 +85,14 @@ export class Quolle {
     this.webhooks = new WebhooksResource(this);
     this.domains = new DomainsResource(this);
     this.apiKeys = new ApiKeysResource(this);
+    this.contacts = new ContactsResource(this);
+    this.segments = new SegmentsResource(this);
+    this.topics = new TopicsResource(this);
+    this.suppressions = new SuppressionsResource(this);
+    this.blocklist = new BlocklistResource(this);
+    this.campaigns = new CampaignsResource(this);
+    this.automations = new AutomationsResource(this);
+    this.templates = new TemplatesResource(this);
   }
 
   /** Set an idempotency key for the NEXT request (legacy; prefer the per-call option). */
@@ -60,19 +101,31 @@ export class Quolle {
     return this;
   }
 
+  /** A JSON request to any API path. Kept for code that calls it directly. */
   async request<T>(
     method: string,
     path: string,
     body?: unknown,
     extraHeaders?: Record<string, string>
   ): Promise<T> {
+    return this.call<T>(method, path, { body, headers: extraHeaders });
+  }
+
+  /**
+   * A request to any API path, with a query string, a JSON or multipart body,
+   * and a JSON or text response. Retries, timeouts and errors work as for
+   * every other call.
+   */
+  async call<T>(method: string, path: string, opts: CallOptions = {}): Promise<T> {
+    const { body, form, query, headers: extraHeaders, responseType = "json" } = opts;
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.apiKey}`,
-      "Content-Type": "application/json",
-      Accept: "application/json",
+      Accept: responseType === "text" ? "text/csv, text/plain, */*" : "application/json",
       "User-Agent": `quolle-node/${VERSION}`,
       ...extraHeaders,
     };
+    // A multipart body sets its own Content-Type, boundary included.
+    if (!form) headers["Content-Type"] = "application/json";
 
     // Consume a stateful idempotency key set via setIdempotencyKey().
     if (this._idempotencyKey && !("Idempotency-Key" in headers)) {
@@ -85,7 +138,8 @@ export class Quolle {
     // (GET/DELETE) or when an Idempotency-Key is present, so a POST can't double-send.
     const upper = method.toUpperCase();
     const idempotent = upper === "GET" || upper === "DELETE" || "Idempotency-Key" in headers;
-    const payload = body !== undefined ? JSON.stringify(body) : undefined;
+    const payload = form ?? (body !== undefined ? JSON.stringify(body) : undefined);
+    const url = `${this.baseURL}${path}${queryString(query)}`;
 
     let lastError: unknown;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
@@ -93,7 +147,7 @@ export class Quolle {
       const timeoutId = setTimeout(() => controller.abort(), this.timeout);
       let res: Response;
       try {
-        res = await fetch(`${this.baseURL}${path}`, {
+        res = await fetch(url, {
           method: upper,
           headers,
           body: payload,
@@ -111,6 +165,7 @@ export class Quolle {
       clearTimeout(timeoutId);
 
       const text = await res.text();
+      if (res.ok && responseType === "text") return text as T;
       let data: Record<string, unknown> = {};
       let isJson = true;
       try {
@@ -164,6 +219,14 @@ function parseRetryAfter(header: string | null): number | null {
   const when = Date.parse(header);
   if (!Number.isNaN(when)) return Math.max(0, when - Date.now());
   return null;
+}
+
+function queryString(query?: Query): string {
+  if (!query) return "";
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null) qs.set(k, String(v));
+  const s = qs.toString();
+  return s ? `?${s}` : "";
 }
 
 function sleep(ms: number): Promise<void> {

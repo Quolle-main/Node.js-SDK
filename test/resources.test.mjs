@@ -1,0 +1,287 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+
+import { Quolle, QuolleError } from "../dist/index.js";
+
+// Every call answers 200 with `body`; records method, path + query, and JSON body.
+function recordAll(body = {}) {
+  const calls = [];
+  global.fetch = async (url, opts) => {
+    const u = new URL(url);
+    calls.push({
+      line: `${opts.method} ${u.pathname}${u.search}`,
+      body: typeof opts.body === "string" ? JSON.parse(opts.body) : opts.body,
+      headers: opts.headers,
+    });
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  return calls;
+}
+const client = () => new Quolle({ apiKey: "qle_test", timeout: 2000, maxRetries: 0 });
+
+test("contacts and lists hit the right routes", async () => {
+  const calls = recordAll({ lists: [{ id: "l1", contactCount: 3 }], contacts: [], pagination: {} });
+  const q = client();
+  assert.equal((await q.contacts.lists.list())[0].contactCount, 3);
+  await q.contacts.lists.create("Newsletter");
+  await q.contacts.lists.update("l1", { doubleOptIn: true });
+  await q.contacts.lists.signupForm("l1");
+  await q.contacts.lists.setSignupForm("l1", { enabled: true, origins: ["https://acme.com"] });
+  await q.contacts.lists.remove("l1");
+  await q.contacts.list("l1", { page: 2, limit: 50 });
+  await q.contacts.create("l1", { email: "a@acme.com", firstName: "Ada", metadata: { plan: "pro" } });
+  await q.contacts.remove("l1", "c1");
+  await q.contacts.resendConfirmation("l1", "c1");
+  assert.deepEqual(calls.map((c) => c.line), [
+    "GET /v1/contacts/lists",
+    "POST /v1/contacts/lists",
+    "PATCH /v1/contacts/lists/l1",
+    "GET /v1/contacts/lists/l1/signup-form",
+    "PUT /v1/contacts/lists/l1/signup-form",
+    "DELETE /v1/contacts/lists/l1",
+    "GET /v1/contacts/l1?page=2&limit=50",
+    "POST /v1/contacts/l1",
+    "DELETE /v1/contacts/l1/c1",
+    "POST /v1/contacts/l1/c1/resend-confirmation",
+  ]);
+  assert.deepEqual(calls[1].body, { name: "Newsletter" });
+  assert.deepEqual(calls[2].body, { doubleOptIn: true });
+  assert.deepEqual(calls[7].body, { email: "a@acme.com", firstName: "Ada", metadata: { plan: "pro" } });
+});
+
+test("segments, topics, suppressions and blocklist hit the right routes", async () => {
+  const calls = recordAll({ segments: [], topics: [], data: [] });
+  const q = client();
+  const rule = { all: [{ field: "metadata.plan", op: "eq", value: "pro" }] };
+  await q.segments.list();
+  await q.segments.create({ name: "Pro", rule });
+  await q.segments.update("s1", { name: "Pro users", rule });
+  await q.segments.fields();
+  await q.segments.preview(rule);
+  await q.segments.contacts("s1", { limit: 10 });
+  await q.segments.remove("s1");
+  await q.topics.list({ includeArchived: true });
+  await q.topics.create({ name: "Offers" });
+  await q.topics.update("t1", { archived: true });
+  await q.topics.optOuts("t1");
+  await q.topics.remove("t1");
+  await q.suppressions.list({ reason: "bounce", limit: 20, email: undefined });
+  await q.suppressions.create("x@acme.com");
+  await q.suppressions.remove("x+tag@acme.com");
+  await q.blocklist.list();
+  await q.blocklist.create("spamtrap.example");
+  await q.blocklist.remove("b1");
+  assert.deepEqual(calls.map((c) => c.line), [
+    "GET /v1/segments",
+    "POST /v1/segments",
+    "PUT /v1/segments/s1",
+    "GET /v1/segments/fields",
+    "POST /v1/segments/preview",
+    "GET /v1/segments/s1/contacts?limit=10",
+    "DELETE /v1/segments/s1",
+    "GET /v1/topics?includeArchived=true",
+    "POST /v1/topics",
+    "PATCH /v1/topics/t1",
+    "GET /v1/topics/t1/opt-outs",
+    "DELETE /v1/topics/t1",
+    "GET /v1/suppressions?reason=bounce&limit=20",
+    "POST /v1/suppressions",
+    "DELETE /v1/suppressions/x%2Btag%40acme.com",
+    "GET /v1/blocklist",
+    "POST /v1/blocklist",
+    "DELETE /v1/blocklist/b1",
+  ]);
+  assert.deepEqual(calls[4].body, { rule });
+  assert.deepEqual(calls[16].body, { pattern: "spamtrap.example" });
+});
+
+test("campaigns hit the /v1/broadcasts routes, with an idempotency key when given", async () => {
+  const calls = recordAll({ broadcasts: [{ id: "b1" }] });
+  const q = client();
+  const draft = { listId: "l1", from: "Acme <news@mail.acme.com>", subject: "Hi", html: "<p>Hi</p>" };
+  assert.equal((await q.campaigns.list())[0].id, "b1");
+  await q.campaigns.create({ ...draft, scheduledAt: "2027-01-05T09:00:00Z" }, { idempotencyKey: "launch-1" });
+  await q.campaigns.get("b1");
+  await q.campaigns.cancel("b1");
+  await q.campaigns.preflight(draft);
+  await q.campaigns.preview({ listId: "l1", segmentId: "s1" });
+  await q.campaigns.test({ ...draft, to: "me@acme.com" });
+  await q.campaigns.recipients("b1", { filter: "not_opened", limit: 200 });
+  await q.campaigns.recipient("b1", "r1");
+  await q.campaigns.sendTimeInsights({ days: 30, tz: "Africa/Lagos" });
+  await q.campaigns.planUsage();
+  assert.deepEqual(calls.map((c) => c.line), [
+    "GET /v1/broadcasts",
+    "POST /v1/broadcasts",
+    "GET /v1/broadcasts/b1",
+    "POST /v1/broadcasts/b1/cancel",
+    "POST /v1/broadcasts/preflight",
+    "POST /v1/broadcasts/preview",
+    "POST /v1/broadcasts/test",
+    "GET /v1/broadcasts/b1/recipients?filter=not_opened&limit=200",
+    "GET /v1/broadcasts/b1/recipients/r1",
+    "GET /v1/broadcasts/insights/send-time?days=30&tz=Africa%2FLagos",
+    "GET /v1/broadcasts/plan/usage",
+  ]);
+  assert.equal(calls[1].headers["Idempotency-Key"], "launch-1");
+  assert.equal(calls[1].body.scheduledAt, "2027-01-05T09:00:00Z");
+  assert.equal(calls[6].body.to, "me@acme.com");
+  assert.equal(calls[0].headers["Idempotency-Key"], undefined);
+});
+
+test("automations hit the right routes", async () => {
+  const calls = recordAll({ runs: [{ id: "run1" }] });
+  const q = client();
+  const graph = {
+    name: "Welcome",
+    steps: [
+      { key: "t", type: "trigger", config: { on: "list", listId: "l1" } },
+      { key: "e", type: "send_email", config: { template: "welcome", from: "a@mail.acme.com" } },
+    ],
+    connections: [{ from: "t", to: "e" }],
+  };
+  await q.automations.list();
+  await q.automations.create(graph);
+  await q.automations.get("a1");
+  await q.automations.update("a1", { name: "Welcome v2" });
+  await q.automations.enable("a1");
+  await q.automations.disable("a1");
+  await q.automations.duplicate("a1");
+  assert.equal((await q.automations.runs("a1", { status: "running" }))[0].id, "run1");
+  await q.automations.stats("a1");
+  await q.automations.test("a1", { email: "me@acme.com", sendToMe: true });
+  await q.automations.cancelRun("run1");
+  await q.automations.archive("a1");
+  assert.deepEqual(calls.map((c) => c.line), [
+    "GET /v1/automations",
+    "POST /v1/automations",
+    "GET /v1/automations/a1",
+    "PATCH /v1/automations/a1",
+    "POST /v1/automations/a1/enable",
+    "POST /v1/automations/a1/disable",
+    "POST /v1/automations/a1/duplicate",
+    "GET /v1/automations/a1/runs?status=running",
+    "GET /v1/automations/a1/stats",
+    "POST /v1/automations/a1/test",
+    "POST /v1/automations/runs/run1/cancel",
+    "POST /v1/automations/a1/archive",
+  ]);
+  assert.deepEqual(calls[1].body, graph);
+});
+
+test("templates hit the right routes and unwrap `template`", async () => {
+  const calls = recordAll({ template: { id: "tp1", slug: "welcome" }, templates: [], versions: [{ id: "v1" }], version: { id: "v1", body: "<p/>" } });
+  const q = client();
+  await q.templates.list();
+  assert.equal((await q.templates.create({ slug: "welcome", name: "Welcome", subject: "Hi {{name}}", body: "<p>Hi</p>" })).slug, "welcome");
+  assert.equal((await q.templates.get("tp1")).id, "tp1");
+  await q.templates.update("tp1", { textBody: null, layout: null });
+  assert.equal((await q.templates.versions("tp1"))[0].id, "v1");
+  assert.equal((await q.templates.version("tp1", "v1")).body, "<p/>");
+  await q.templates.stats("tp1", { from: "2026-12-01" });
+  await q.templates.timeseries("tp1");
+  await q.templates.remove("tp1");
+  assert.deepEqual(calls.map((c) => c.line), [
+    "GET /v1/templates",
+    "POST /v1/templates",
+    "GET /v1/templates/tp1",
+    "PUT /v1/templates/tp1",
+    "GET /v1/templates/tp1/versions",
+    "GET /v1/templates/tp1/versions/v1",
+    "GET /v1/templates/tp1/stats?from=2026-12-01",
+    "GET /v1/templates/tp1/stats/timeseries",
+    "DELETE /v1/templates/tp1",
+  ]);
+  assert.deepEqual(calls[3].body, { textBody: null, layout: null });
+});
+
+test("domains: status, tracking, tracking domain and sharing the DNS records", async () => {
+  const calls = recordAll({});
+  const q = client();
+  await q.domains.status("d1");
+  await q.domains.setTracking("d1", false);
+  await q.domains.setTrackingDomain("d1", "links.acme.com");
+  await q.domains.verifyTrackingDomain("d1");
+  await q.domains.removeTrackingDomain("d1");
+  await q.domains.shareRecords("d1", { email: "it@acme.com" });
+  assert.deepEqual(calls.map((c) => c.line), [
+    "GET /v1/domains/d1/status",
+    "PATCH /v1/domains/d1/tracking",
+    "PUT /v1/domains/d1/tracking-domain",
+    "POST /v1/domains/d1/tracking-domain/verify",
+    "DELETE /v1/domains/d1/tracking-domain",
+    "POST /v1/domains/d1/share-records",
+  ]);
+  assert.deepEqual(calls[1].body, { enabled: false });
+  assert.deepEqual(calls[2].body, { trackingDomain: "links.acme.com" });
+  assert.deepEqual(calls[5].body, { email: "it@acme.com" });
+});
+
+// ── On the wire: a real HTTP server ───────────────────────────────────────────
+const realFetch = globalThis.fetch;
+async function withServer(handler, fn) {
+  const server = createServer(handler);
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address();
+  globalThis.fetch = realFetch; // the real one, not a recorder from an earlier test
+  try {
+    await fn(new Quolle({ apiKey: "qle_test", baseURL: `http://127.0.0.1:${port}`, timeout: 5000, maxRetries: 0 }));
+  } finally {
+    server.close();
+  }
+}
+const readBody = (req) => new Promise((r) => { const b = []; req.on("data", (c) => b.push(c)); req.on("end", () => r(Buffer.concat(b))); });
+
+test("contacts.import sends multipart: the CSV, consent and typos", async () => {
+  let seen;
+  await withServer(async (req, res) => {
+    seen = { method: req.method, url: req.url, type: req.headers["content-type"], auth: req.headers.authorization, body: (await readBody(req)).toString() };
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ imported: 2, skipped: 0, message: "Imported 2 contacts" }));
+  }, async (q) => {
+    const csv = "email,first_name\na@acme.com,Ada\nb@acme.com,Bo\n";
+    const r = await q.contacts.import("l1", { file: csv, consent: "customers", typos: "fix", filename: "customers.csv" });
+    assert.equal(r.imported, 2);
+  });
+  assert.equal(seen.method, "POST");
+  assert.equal(seen.url, "/v1/contacts/l1/import");
+  assert.equal(seen.auth, "Bearer qle_test");
+  assert.match(seen.type, /^multipart\/form-data; boundary=/);
+  assert.match(seen.body, /name="file"; filename="customers.csv"\r\nContent-Type: text\/csv\r\n\r\nemail,first_name\na@acme.com,Ada\nb@acme.com,Bo\n\r\n/);
+  assert.match(seen.body, /name="consent"\r\n\r\ncustomers\r\n/);
+  assert.match(seen.body, /name="typos"\r\n\r\nfix\r\n/);
+});
+
+test("contacts.import surfaces consent_required from the API", async () => {
+  await withServer((req, res) => {
+    res.writeHead(400, { "content-type": "application/json" });
+    res.end(JSON.stringify({ code: "consent_required", error: "Tell us how these contacts agreed to hear from you" }));
+  }, async (q) => {
+    await assert.rejects(
+      q.contacts.import("l1", { file: Buffer.from("email\na@acme.com\n"), consent: "customers" }),
+      (e) => e instanceof QuolleError && e.code === "consent_required" && e.statusCode === 400
+    );
+  });
+});
+
+test("campaigns.exportRecipients returns the CSV text", async () => {
+  let url;
+  await withServer((req, res) => {
+    url = req.url;
+    res.writeHead(200, { "content-type": "text/csv; charset=utf-8" });
+    res.end("email,status\na@acme.com,delivered\n");
+  }, async (q) => {
+    assert.equal(await q.campaigns.exportRecipients("b1", { filter: "not_opened" }), "email,status\na@acme.com,delivered\n");
+  });
+  assert.equal(url, "/v1/broadcasts/b1/recipients/export?filter=not_opened");
+});
+
+test("an error on a CSV export is still a QuolleError with the API's code", async () => {
+  await withServer((req, res) => {
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ code: "not_found", error: "Campaign not found" }));
+  }, async (q) => {
+    await assert.rejects(q.campaigns.exportRecipients("nope"), (e) => e instanceof QuolleError && e.code === "not_found");
+  });
+});

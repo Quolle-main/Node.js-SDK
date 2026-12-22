@@ -198,6 +198,119 @@ await quolle.webhooks.test(hook.id);
 const failed = await quolle.webhooks.deliveries(hook.id, { status: "failed" });
 for (const d of failed) await quolle.webhooks.redeliver(hook.id, d.id);
 const { secret } = await quolle.webhooks.rotateSecret(hook.id);
+
+// Tracking
+await quolle.domains.setTracking(domain.id, true);
+await quolle.domains.setTrackingDomain(domain.id, "links.example.com");   // then verifyTrackingDomain()
+```
+
+## Contacts and lists
+
+Everything from here on also needs a full-access key.
+
+```ts
+const list = await quolle.contacts.lists.create("Newsletter");
+await quolle.contacts.lists.update(list.id, { doubleOptIn: true, doubleOptInFrom: "Acme <hello@mail.example.com>" });
+
+await quolle.contacts.create(list.id, { email: "ada@example.com", firstName: "Ada", metadata: { plan: "pro" } });
+const { contacts, pagination } = await quolle.contacts.list(list.id, { page: 1, limit: 100 });
+
+// Import a CSV. `consent` says how these people agreed to hear from you, and is
+// required: bought, rented or scraped lists can't be imported. Extra columns
+// become custom fields.
+const result = await quolle.contacts.import(list.id, {
+  file: fs.readFileSync("customers.csv"),     // or a string, or a Blob
+  consent: "customers",                        // signup_form | customers | event | other_opt_in
+  typos: "fix",                                // gamil.com → gmail.com (default: skip them)
+});
+console.log(result.message);
+
+// A sign-up form for your website
+const form = await quolle.contacts.lists.setSignupForm(list.id, { enabled: true, origins: ["https://example.com"] });
+console.log(form.embedHtml);
+```
+
+Segments, topics, suppressions and the blocklist work the same way:
+
+```ts
+const pro = await quolle.segments.create({ name: "Pro", rule: { /* see quolle.segments.fields() */ } });
+await quolle.segments.preview(pro.rule);            // { total, sample }
+
+await quolle.topics.create({ name: "Product news" }); // kinds of mail a contact can opt out of
+await quolle.suppressions.create("bounced@example.com");
+await quolle.blocklist.create("competitor.example");  // an address or a whole domain
+```
+
+## Campaigns
+
+Marketing campaigns to a list (the API's `/v1/broadcasts`). They need a marketing plan and an approved account. Unsubscribed, bounced and complained addresses, and topic opt-outs, are left out automatically.
+
+```ts
+const draft = { listId: list.id, from: "Acme <news@mail.example.com>", subject: "Hi {{firstName}}", html: "<p>…</p>" };
+
+const { ok, issues } = await quolle.campaigns.preflight(draft);   // unverified domain, unknown merge tags…
+const { recipientCount } = await quolle.campaigns.preview({ listId: list.id, segmentId: pro.id });
+await quolle.campaigns.test({ ...draft, to: "me@example.com" });
+
+const sent = await quolle.campaigns.create(
+  { ...draft, segmentId: pro.id, scheduledAt: "2027-01-05T09:00:00Z" },
+  { idempotencyKey: "jan-newsletter" }                            // a retry can't send it twice
+);
+
+const campaign = await quolle.campaigns.get(sent.id);              // stats, dispatch, recipients
+const csv = await quolle.campaigns.exportRecipients(sent.id, { filter: "not_opened" });
+await quolle.campaigns.cancel(sent.id);
+```
+
+## Automations
+
+```ts
+const welcome = await quolle.automations.create({
+  name: "Welcome series",
+  steps: [
+    { key: "start", type: "trigger", config: { on: "list", listId: list.id } },   // or on: "event" / "date"
+    { key: "hello", type: "send_email", config: { template: "welcome", from: "Acme <hello@mail.example.com>" } },
+    { key: "wait", type: "delay", config: { duration: "2d" } },
+    { key: "tips", type: "send_email", config: { template: "getting-started", from: "Acme <hello@mail.example.com>" } },
+  ],
+  connections: [
+    { from: "start", to: "hello" },
+    { from: "hello", to: "wait" },
+    { from: "wait", to: "tips" },
+  ],
+});
+await quolle.automations.test(welcome.id, { email: "me@example.com", sendToMe: true });
+await quolle.automations.enable(welcome.id);
+
+const runs = await quolle.automations.runs(welcome.id, { status: "running" });
+await quolle.automations.stats(welcome.id);
+await quolle.automations.disable(welcome.id);         // runs in progress finish
+```
+
+Step types: `trigger`, `delay`, `send_email`, `condition`, `wait_for_event`, `contact_update`, `contact_delete`, `add_to_topic`, `add_to_list` and `webhook`. For the more involved ones (conditions, webhooks), build the automation in the dashboard and `get()` it to see the config it uses.
+
+## Templates
+
+```ts
+await quolle.templates.create({
+  slug: "welcome",
+  name: "Welcome",
+  subject: "Welcome, {{name}}",
+  body: "<p>Hi {{name}}, thanks for joining.</p>",   // Handlebars, checked when saved
+});
+await quolle.emails.send({ from: "Acme <hello@mail.example.com>", to: "ada@example.com", template: "welcome", variables: { name: "Ada" } });
+
+const tpl = (await quolle.templates.list()).find((t) => t.slug === "welcome");
+await quolle.templates.update(tpl.id, { subject: "Welcome aboard, {{name}}" });
+const history = await quolle.templates.versions(tpl.id);
+```
+
+## Anything else
+
+`quolle.call(method, path, options)` reaches any API route with the same authentication, retries and errors:
+
+```ts
+const usage = await quolle.call("GET", "/v1/usage");
 ```
 
 ## Automatic retries

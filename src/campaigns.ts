@@ -1,0 +1,99 @@
+import type { Quolle } from "./client";
+import type {
+  CampaignParams,
+  CreateCampaignParams,
+  CreateCampaignResult,
+  CampaignSummary,
+  Campaign,
+  CampaignPreflight,
+  CampaignAudiencePreview,
+  ListRecipientsParams,
+  RecipientPage,
+  RecipientFilter,
+  MarketingPlanUsage,
+} from "./types";
+
+const enc = encodeURIComponent;
+
+/**
+ * Marketing campaigns to a contact list, exposed as `client.campaigns`. (The
+ * API calls them broadcasts: these are the `/v1/broadcasts` routes.) Needs a
+ * marketing plan and an approved account.
+ */
+export class CampaignsResource {
+  constructor(private readonly client: Quolle) {}
+
+  /** Campaigns, newest first, with delivery and engagement counts. */
+  async list(): Promise<CampaignSummary[]> {
+    return this.client
+      .call<{ broadcasts: CampaignSummary[] }>("GET", "/v1/broadcasts")
+      .then((r) => r.broadcasts);
+  }
+
+  /**
+   * Send a campaign now, or at `scheduledAt`. Unsubscribed, bounced and
+   * complained addresses (and topic opt-outs) are left out automatically.
+   * Pass `idempotencyKey` so a retried call can't send it twice.
+   */
+  async create(params: CreateCampaignParams, options: { idempotencyKey?: string } = {}): Promise<CreateCampaignResult> {
+    return this.client.call("POST", "/v1/broadcasts", {
+      body: params,
+      headers: options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : undefined,
+    });
+  }
+
+  /** One campaign with its stats, dispatch outcome and per-recipient activity. */
+  async get(id: string): Promise<Campaign> {
+    return this.client.call("GET", `/v1/broadcasts/${enc(id)}`);
+  }
+
+  /** Cancel a draft, scheduled or sending campaign. `stopped` is how many won't be mailed. */
+  async cancel(id: string): Promise<{ message: string; stopped?: number }> {
+    return this.client.call("POST", `/v1/broadcasts/${enc(id)}/cancel`);
+  }
+
+  /** Check a campaign before sending: unverified From domain, unknown merge tags, and so on. */
+  async preflight(params: CampaignParams): Promise<CampaignPreflight> {
+    return this.client.call("POST", "/v1/broadcasts/preflight", { body: params });
+  }
+
+  /** How many people a campaign would actually reach, after exclusions. */
+  async preview(params: { listId: string; topicId?: string | null; segmentId?: string | null }): Promise<CampaignAudiencePreview> {
+    return this.client.call("POST", "/v1/broadcasts/preview", { body: params });
+  }
+
+  /** Send one test copy to `to` (an address on your account or team). */
+  async test(params: CampaignParams & { to: string }): Promise<{ id: string; message: string }> {
+    return this.client.call("POST", "/v1/broadcasts/test", { body: params });
+  }
+
+  /** A campaign's recipients, filtered and paged (default 100, at most 500). */
+  async recipients(id: string, params: ListRecipientsParams = {}): Promise<RecipientPage> {
+    return this.client.call("GET", `/v1/broadcasts/${enc(id)}/recipients`, { query: { ...params } });
+  }
+
+  /** One recipient's activity on a campaign. */
+  async recipient(id: string, recipientId: string): Promise<Record<string, unknown>> {
+    return this.client.call("GET", `/v1/broadcasts/${enc(id)}/recipients/${enc(recipientId)}`);
+  }
+
+  /** A campaign's recipients as CSV text, e.g. `filter: "not_opened"` for a resend list. */
+  async exportRecipients(id: string, params: { filter?: RecipientFilter } = {}): Promise<string> {
+    return this.client.call("GET", `/v1/broadcasts/${enc(id)}/recipients/export`, {
+      query: params,
+      responseType: "text",
+    });
+  }
+
+  /** When your marketing mail gets opened, by day and hour, to choose a send time. */
+  async sendTimeInsights(
+    params: { campaignId?: string; days?: number; tz?: string } = {}
+  ): Promise<Record<string, unknown>> {
+    return this.client.call("GET", "/v1/broadcasts/insights/send-time", { query: params });
+  }
+
+  /** Marketing plan, contact and monthly send usage. */
+  async planUsage(): Promise<MarketingPlanUsage> {
+    return this.client.call("GET", "/v1/broadcasts/plan/usage");
+  }
+}

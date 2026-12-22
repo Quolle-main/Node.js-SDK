@@ -252,3 +252,433 @@ export class QuolleError extends Error {
     return this.statusCode;
   }
 }
+
+// ── Contacts ──────────────────────────────────────────────────────────────────
+
+export interface ContactList {
+  id: string;
+  name: string;
+  contactCount: number;
+  doubleOptIn?: boolean;
+  doubleOptInFrom?: string | null;
+  doubleOptInRedirect?: string | null;
+  createdAt: string;
+  [key: string]: unknown;
+}
+
+export interface UpdateContactListParams {
+  name?: string;
+  /** New contacts get a confirmation email and stay `pending` until they click it. */
+  doubleOptIn?: boolean;
+  /** Sender for the confirmation email, e.g. `"Acme <hello@mail.acme.com>"`. */
+  doubleOptInFrom?: string | null;
+  /** Where the confirmation link lands after confirming. */
+  doubleOptInRedirect?: string | null;
+}
+
+export interface SignupForm {
+  enabled: boolean;
+  key: string | null;
+  /** The URL a website form posts to. */
+  endpoint: string | null;
+  /** Sites allowed to post to it. Empty = any. */
+  origins: string[];
+  redirectUrl: string | null;
+  doubleOptIn: boolean;
+  /** A ready-to-paste HTML form. */
+  embedHtml: string | null;
+}
+
+export interface SignupFormParams {
+  enabled: boolean;
+  origins?: string[];
+  redirectUrl?: string | null;
+  /** Issue a new form key; the old endpoint stops accepting sign-ups. */
+  rotate?: boolean;
+}
+
+export interface Contact {
+  id: string;
+  email: string;
+  firstName: string | null;
+  lastName: string | null;
+  phone?: string | null;
+  metadata: Record<string, unknown> | null;
+  unsubscribed: boolean;
+  /** `"pending"` until a double opt-in confirmation is clicked. */
+  optInStatus: "confirmed" | "pending" | string;
+  createdAt: string;
+  [key: string]: unknown;
+}
+
+export interface ContactPage {
+  contacts: Contact[];
+  pagination: { total: number; page: number; limit: number; pages: number };
+}
+
+export interface CreateContactParams {
+  email: string;
+  firstName?: string;
+  lastName?: string;
+  /** Custom fields, usable in segments and merge tags. */
+  metadata?: Record<string, unknown>;
+}
+
+export interface CreatedContact extends Contact {
+  /** True when the address was already on the account; the existing contact is returned. */
+  duplicate?: boolean;
+  confirmationSent?: boolean;
+  /** Set when the domain looks misspelled (e.g. `gamil.com`). */
+  warning?: string;
+}
+
+/** How the people in an import agreed to hear from you. Required: bought or scraped lists can't be imported. */
+export type ConsentSource = "signup_form" | "customers" | "event" | "other_opt_in";
+
+export interface ImportContactsParams {
+  /** CSV with an `email` column: the file's contents, or a Blob/File. */
+  file: string | Uint8Array | Blob;
+  consent: ConsentSource;
+  /** Known misspelled domains: skipped (default), corrected, or kept as they are. */
+  typos?: "skip" | "fix" | "keep";
+  /** File name sent with the upload. Defaults to `contacts.csv`. */
+  filename?: string;
+}
+
+export interface ImportContactsResult {
+  imported: number;
+  skipped: number;
+  duplicates: number;
+  updated: number;
+  noMailServer: number;
+  suppressed: number;
+  blocklisted: number;
+  typosSkipped: number;
+  typosFixed: number;
+  errors: unknown[];
+  customFields: { key: string; header: string }[];
+  ignoredColumns: string[];
+  message: string;
+  [key: string]: unknown;
+}
+
+// ── Segments ──────────────────────────────────────────────────────────────────
+
+/** A segment rule. See `quolle.segments.fields()` for what a rule can test. */
+export type SegmentRule = Record<string, unknown>;
+
+export interface Segment {
+  id: string;
+  name: string;
+  rule: SegmentRule;
+  /** How many contacts match now. */
+  contacts: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ── Topics ────────────────────────────────────────────────────────────────────
+
+export interface Topic {
+  id: string;
+  name: string;
+  description: string | null;
+  position: number;
+  archived: boolean;
+  /** How many people opted out of this topic. */
+  optedOut: number;
+  createdAt: string;
+}
+
+export interface TopicOptOuts {
+  topic: { id: string; name: string };
+  optOuts: { email: string; name: string | null; optedOutAt: string }[];
+}
+
+// ── Suppressions and blocklist ────────────────────────────────────────────────
+
+export type SuppressionReason = "manual" | "bounce" | "validation" | "complaint" | "unsubscribed";
+
+export interface Suppression {
+  email: string;
+  reason: SuppressionReason;
+  detail: string;
+  /** False for complaints and unsubscribes: only the recipient can undo those. */
+  removable: boolean;
+  createdAt: string;
+}
+
+export interface SuppressionPage {
+  data: Suppression[];
+  total: number;
+  nextCursor: string | null;
+  reactivations: { used: number; limit: number; windowDays: number };
+}
+
+export interface ListSuppressionsParams {
+  email?: string;
+  reason?: SuppressionReason;
+  /** ISO 8601. */
+  since?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface BlocklistEntry {
+  id: string;
+  pattern: string;
+  createdAt: string;
+  [key: string]: unknown;
+}
+
+// ── Campaigns ─────────────────────────────────────────────────────────────────
+
+export interface CampaignParams {
+  listId: string;
+  from: string;
+  subject: string;
+  html: string;
+  name?: string;
+  replyTo?: string;
+  /** Only people who haven't opted out of this topic. */
+  topicId?: string | null;
+  /** Only the list's contacts matching this saved segment. */
+  segmentId?: string | null;
+}
+
+export interface CreateCampaignParams extends CampaignParams {
+  /** ISO 8601. Omit to send now. */
+  scheduledAt?: string;
+}
+
+export type CreateCampaignResult =
+  | { id: string; status: "sending"; recipientCount: number }
+  | { id: string; status: "scheduled"; scheduledAt: string; estimatedRecipients: number };
+
+export interface CampaignSummary {
+  id: string;
+  name: string | null;
+  subject: string;
+  status: string;
+  from: string;
+  scheduledAt: string | null;
+  sentAt: string | null;
+  createdAt: string;
+  recipients: number;
+  delivered: number;
+  bounced: number;
+  opened: number;
+  [key: string]: unknown;
+}
+
+export interface Campaign {
+  id: string;
+  name: string | null;
+  subject: string;
+  from: string;
+  status: string;
+  scheduledAt: string | null;
+  sentAt: string | null;
+  createdAt: string;
+  stats: Record<string, unknown>;
+  dispatch: Record<string, unknown>;
+  recipients: {
+    email: string;
+    status: string;
+    skipReason: string | null;
+    openedAt: string | null;
+    clickedAt: string | null;
+    opensCount: number;
+    clicksCount: number;
+  }[];
+}
+
+export type RecipientFilter =
+  | "all" | "delivered" | "opened" | "not_opened" | "clicked" | "bounced" | "unsubscribed" | "skipped";
+
+export interface ListRecipientsParams {
+  filter?: RecipientFilter;
+  /** Search by address. */
+  q?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface RecipientPage {
+  recipients: Record<string, unknown>[];
+  nextCursor: string | null;
+  total: number;
+}
+
+export interface CampaignAudiencePreview {
+  recipientCount: number;
+  /** Up to five addresses that would be mailed. */
+  sample: string[];
+  note: string;
+}
+
+export interface MarketingPlanUsage {
+  plan: Record<string, unknown> | null;
+  subscribed: boolean;
+  contacts: number;
+  contactLimit: number | null;
+  monthlySendLimit: number | null;
+  sentThisMonth: number;
+  unlimitedSends: boolean;
+  periodEnd: string | null;
+  paused: boolean;
+  pausedReason: string | null;
+  accountApproved: boolean;
+}
+
+// ── Automations ───────────────────────────────────────────────────────────────
+
+export type AutomationStepType =
+  | "trigger"
+  | "delay"
+  | "send_email"
+  | "condition"
+  | "wait_for_event"
+  | "contact_update"
+  | "contact_delete"
+  | "add_to_topic"
+  | "add_to_list"
+  | "webhook";
+
+/**
+ * One step. Its `config` depends on the type, for example:
+ * - `trigger`: `{ on: "event", eventName }`, `{ on: "list", listId }` or `{ on: "date", dateField, offsetDays? }`
+ * - `send_email`: `{ template: "<slug>", from: "Acme <hello@…>" }`
+ * - `delay`: `{ duration: "2d" }`
+ * - `wait_for_event`: `{ eventName }`
+ * - `add_to_list` / `add_to_topic`: `{ listId }` / `{ topicId }`
+ */
+export interface AutomationStep {
+  /** Unique within the automation; connections refer to it. */
+  key: string;
+  type: AutomationStepType;
+  config?: Record<string, unknown>;
+}
+
+export interface AutomationConnection {
+  from: string;
+  to: string;
+  /** Which branch of a `condition` this follows. */
+  type?: string;
+}
+
+export interface AutomationParams {
+  name: string;
+  steps: AutomationStep[];
+  connections: AutomationConnection[];
+  topicId?: string | null;
+  /** Editor positions by step key. */
+  layout?: Record<string, { x: number; y: number }>;
+}
+
+export interface Automation {
+  id: string;
+  name: string;
+  topicId: string | null;
+  status: "draft" | "active" | "disabled" | "archived" | string;
+  version: number;
+  steps: AutomationStep[];
+  connections: AutomationConnection[];
+  layout: Record<string, { x: number; y: number }> | null;
+  createdAt: string;
+  updatedAt: string;
+  /** In `list()`: runs by state. */
+  runs?: { running: number; completed: number; failed: number };
+  [key: string]: unknown;
+}
+
+export interface AutomationRun {
+  id: string;
+  contactId: string;
+  contactEmail: string | null;
+  status: string;
+  version: number;
+  currentStepKey: string | null;
+  endedReason: string | null;
+  lastError: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  steps: unknown;
+}
+
+export interface TestAutomationParams {
+  email?: string;
+  contactId?: string;
+  /** Event payload, for automations that start on an event. */
+  payload?: Record<string, unknown>;
+  events?: string[];
+  /** Send the emails to yourself instead of the contact. */
+  sendToMe?: boolean;
+}
+
+// ── Templates ─────────────────────────────────────────────────────────────────
+
+export interface Template {
+  id: string;
+  slug: string;
+  name: string;
+  subject: string;
+  /** Handlebars HTML. Not included in `list()`. */
+  body?: string;
+  textBody?: string | null;
+  /** Layout slug, or null. */
+  layout: string | null;
+  /** A draft can't be sent. */
+  draft?: boolean;
+  createdAt: string;
+  updatedAt: string;
+  [key: string]: unknown;
+}
+
+export interface CreateTemplateParams {
+  /** Lower-case letters, digits and dashes; what you send with. */
+  slug: string;
+  name: string;
+  subject: string;
+  /** Handlebars HTML; checked when saved. */
+  body: string;
+  textBody?: string;
+  /** Slug of a layout to wrap it in. */
+  layout?: string;
+  draft?: boolean;
+}
+
+export interface UpdateTemplateParams {
+  slug?: string;
+  name?: string;
+  subject?: string;
+  body?: string;
+  /** `null` removes the plain-text version. */
+  textBody?: string | null;
+  /** `null` detaches the layout. */
+  layout?: string | null;
+  draft?: boolean;
+}
+
+/** ISO 8601 date range for template stats. */
+export interface DateRange {
+  from?: string;
+  to?: string;
+}
+
+export interface TemplateVersion {
+  id: string;
+  versionNumber: number;
+  name: string;
+  subject: string;
+  /** Only on `version()`. */
+  body?: string;
+  textBody?: string | null;
+  createdAt: string;
+}
+
+export interface CampaignPreflight {
+  /** False when any issue is `blocking`: the campaign would be refused. */
+  ok: boolean;
+  issues: { code: string; severity: "blocking" | "warning"; message: string; fix: string }[];
+}

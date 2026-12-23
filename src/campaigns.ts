@@ -11,6 +11,8 @@ import type {
   RecipientPage,
   RecipientFilter,
   MarketingPlanUsage,
+  CampaignLinks,
+  TemplateForCampaign,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -47,9 +49,45 @@ export class CampaignsResource {
     return this.client.call("GET", `/v1/broadcasts/${enc(id)}`);
   }
 
-  /** Cancel a draft, scheduled or sending campaign. `stopped` is how many won't be mailed. */
+  /** Cancel a draft, scheduled, sending or held campaign. `stopped` is how many won't be mailed. */
   async cancel(id: string): Promise<{ message: string; stopped?: number }> {
     return this.client.call("POST", `/v1/broadcasts/${enc(id)}/cancel`);
+  }
+
+  /**
+   * Send the rest of a campaign your account stopped part-way (`hold.resumable`
+   * is true): once the plan is paid, upgraded, or the domain verifies again.
+   * The plan, limits and domain are checked again for everyone still waiting;
+   * if one still stands it throws with that reason (e.g. `subscription_past_due`).
+   * A campaign Quolle held throws 403: contact support, or cancel it.
+   */
+  async resume(id: string): Promise<{ message: string; remaining: number }> {
+    return this.client.call("POST", `/v1/broadcasts/${enc(id)}/resume`);
+  }
+
+  /** Which links readers clicked, most clicked first, named by their words in the campaign. */
+  async links(id: string): Promise<CampaignLinks> {
+    return this.client.call("GET", `/v1/broadcasts/${enc(id)}/links`);
+  }
+
+  /**
+   * The campaign report as file bytes: results, clicks per link and timing as
+   * a PDF, or as an Excel workbook (`format: "xlsx"`) that adds every
+   * recipient (up to 50,000). Times in `tz` (IANA, default Africa/Lagos).
+   * Limited to 30 reports an hour per account.
+   *
+   *   fs.writeFileSync("report.pdf", await quolle.campaigns.report(id));
+   */
+  async report(id: string, params: { format?: "pdf" | "xlsx"; tz?: string } = {}): Promise<Uint8Array> {
+    return this.client.call("GET", `/v1/broadcasts/${enc(id)}/report`, { query: params, responseType: "bytes" });
+  }
+
+  /**
+   * A saved template's subject and HTML (layout included), to start a
+   * campaign from. Pass its `templateId` to `create` to record where it came from.
+   */
+  async fromTemplate(templateId: string): Promise<TemplateForCampaign> {
+    return this.client.call("GET", `/v1/broadcasts/from-template/${enc(templateId)}`);
   }
 
   /** Check a campaign before sending: unverified From domain, unknown merge tags, and so on. */

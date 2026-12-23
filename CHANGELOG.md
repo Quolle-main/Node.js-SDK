@@ -2,6 +2,17 @@
 
 All notable changes to this package. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.1.0 — 2026-12-24
+
+### Added
+- `campaigns.resume(id)`: send the rest of a campaign your account stopped part-way (an unpaid or lapsed plan, a plan limit, a sending domain that stopped verifying). The API re-checks those first.
+- `hold` on `campaigns.list()` and `campaigns.get()`: why a campaign is held (or a due scheduled one is waiting), and whether you can resume it. New type `CampaignHold`.
+- `campaigns.links(id)`: which links readers clicked. `campaigns.report(id, { format, tz })`: the PDF or Excel report as a `Uint8Array`. `campaigns.fromTemplate(templateId)`, and `templateId` on `create`; `sourceTemplate` on `get()`.
+- `call(..., { responseType: "bytes" })` for any binary response.
+
+### Changed
+- `campaigns.cancel` also cancels a held campaign.
+
 ## 1.0.1 — 2026-12-22
 
 ### Fixed

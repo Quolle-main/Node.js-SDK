@@ -259,8 +259,22 @@ const sent = await quolle.campaigns.create(
 
 const campaign = await quolle.campaigns.get(sent.id);              // stats, dispatch, recipients
 const csv = await quolle.campaigns.exportRecipients(sent.id, { filter: "not_opened" });
+const { links } = await quolle.campaigns.links(sent.id);           // what people clicked
+fs.writeFileSync("report.pdf", await quolle.campaigns.report(sent.id));                 // or { format: "xlsx" }
 await quolle.campaigns.cancel(sent.id);
 ```
+
+Start from a saved template: `const t = await quolle.campaigns.fromTemplate(templateId)` gives its subject and HTML (layout included), and `unknownFields` lists merge tags no contact has. Pass `templateId: t.templateId` to `create` to record where it came from.
+
+### Held campaigns
+
+A campaign stopped part-way through is **held**: the people it hasn't reached yet wait, and `campaign.hold` says why. If `hold.resumable` is true, your account stopped it (an unpaid or lapsed marketing plan, a plan limit, a sending domain that stopped verifying); deal with that, then:
+
+```ts
+await quolle.campaigns.resume(id);   // re-checks the plan, limits and domain, then sends the rest
+```
+
+If a reason still stands, `resume` throws a `QuolleError` with its `code` (e.g. `subscription_past_due`). A campaign Quolle held (spam complaints, bounces, a failed test batch) has `resumable: false`: contact support, or `cancel` it to skip the rest.
 
 ## Automations
 

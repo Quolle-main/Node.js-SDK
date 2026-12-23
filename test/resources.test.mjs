@@ -297,3 +297,45 @@ test("an error on a CSV export is still a QuolleError with the API's code", asyn
     await assert.rejects(q.campaigns.exportRecipients("nope"), (e) => e instanceof QuolleError && e.code === "not_found");
   });
 });
+
+test("held campaigns resume; links, the report and templates hit their routes", async () => {
+  const calls = recordAll({ message: "Campaign resumed. 3 recipient(s) left to send.", remaining: 3 });
+  const q = client();
+  assert.equal((await q.campaigns.resume("b1")).remaining, 3);
+  await q.campaigns.links("b1");
+  await q.campaigns.fromTemplate("tpl 1");
+  await q.campaigns.create(
+    { listId: "l1", from: "news@mail.acme.com", subject: "Hi", html: "<p>Hi</p>", templateId: "tpl_1" },
+    { idempotencyKey: "k" }
+  );
+  assert.deepEqual(calls.map((c) => c.line), [
+    "POST /v1/broadcasts/b1/resume",
+    "GET /v1/broadcasts/b1/links",
+    "GET /v1/broadcasts/from-template/tpl%201",
+    "POST /v1/broadcasts",
+  ]);
+  assert.equal(calls[3].body.templateId, "tpl_1");
+});
+
+test("campaigns.report returns the file's bytes, untouched", async () => {
+  const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x00, 0xff, 0x10]); // "%PDF-" then binary
+  let seen;
+  global.fetch = async (url, opts) => {
+    seen = { line: `${opts.method} ${new URL(url).pathname}${new URL(url).search}`, accept: opts.headers.Accept };
+    return new Response(pdf, { status: 200, headers: { "content-type": "application/pdf" } });
+  };
+  const bytes = await client().campaigns.report("b1", { format: "xlsx", tz: "Europe/London" });
+  assert.ok(bytes instanceof Uint8Array);
+  assert.deepEqual([...bytes], [...pdf]);
+  assert.equal(seen.line, "GET /v1/broadcasts/b1/report?format=xlsx&tz=Europe%2FLondon");
+  assert.equal(seen.accept, "*/*");
+});
+
+test("a refused resume says why, with the API's code", async () => {
+  global.fetch = async () =>
+    new Response(JSON.stringify({ error: "Your Campaigns renewal payment didn't go through", code: "subscription_past_due" }), {
+      status: 402,
+      headers: { "content-type": "application/json" },
+    });
+  await assert.rejects(client().campaigns.resume("b1"), (e) => e instanceof QuolleError && e.code === "subscription_past_due" && e.statusCode === 402);
+});

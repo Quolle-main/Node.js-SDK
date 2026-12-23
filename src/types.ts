@@ -459,6 +459,64 @@ export interface CampaignParams {
 export interface CreateCampaignParams extends CampaignParams {
   /** ISO 8601. Omit to send now. */
   scheduledAt?: string;
+  /**
+   * The saved template it started from (see `campaigns.fromTemplate`),
+   * recorded with the template's version for the campaign's report. The
+   * `html` you pass is what's sent; this changes nothing about the message.
+   */
+  templateId?: string | null;
+}
+
+/**
+ * Why a campaign is held, or why a due scheduled one hasn't gone out yet.
+ * A campaign is held when something stops it part-way through; the people it
+ * hasn't reached wait. `resumable`: the account stopped it (an unpaid or
+ * lapsed marketing plan, a plan limit, a sending domain that stopped
+ * verifying) and you can `campaigns.resume` it once that's dealt with.
+ * Otherwise Quolle stopped it (spam complaints, bounces, a failed test batch)
+ * and support resumes it; you can still `cancel` it.
+ */
+export interface CampaignHold {
+  /** e.g. "subscription_past_due", "plan_limit_exceeded", "domain_not_verified", "account_paused", "test_batch_failed". */
+  code: string;
+  message: string | null;
+  resumable: boolean;
+}
+
+export interface CampaignLink {
+  /** Scheme, host and path: query strings and fragments don't split a link. */
+  url: string;
+  /** The link's words in the campaign, when found ("Image: …" for an image link). */
+  label: string | null;
+  /** Every click, repeats included. */
+  clicks: number;
+  /** People who clicked it at least once. */
+  people: number;
+  firstClickedAt: string;
+  lastClickedAt: string;
+}
+
+export interface CampaignLinks {
+  /** Most clicked first, up to 100. */
+  links: CampaignLink[];
+  /** People who clicked any link. */
+  people: number;
+  clicks: number;
+  /** When per-link recording began for this campaign; null if nothing is recorded. */
+  since: string | null;
+}
+
+/** A saved template, ready to start a campaign from. */
+export interface TemplateForCampaign {
+  templateId: string;
+  name: string;
+  version: number | null;
+  draft: boolean;
+  subject: string;
+  /** With its layout wrapped around it. Merge tags are left as written. */
+  html: string;
+  /** Merge tags no contact has (a transactional template's `{{code}}`, say): the preflight would block them. */
+  unknownFields: string[];
 }
 
 export type CreateCampaignResult =
@@ -469,7 +527,10 @@ export interface CampaignSummary {
   id: string;
   name: string | null;
   subject: string;
+  /** "draft", "scheduled", "sending", "sent", "cancelled" or "held". */
   status: string;
+  /** Why it's held, or why a due scheduled campaign is waiting. Null otherwise. */
+  hold: CampaignHold | null;
   from: string;
   scheduledAt: string | null;
   sentAt: string | null;
@@ -486,7 +547,12 @@ export interface Campaign {
   name: string | null;
   subject: string;
   from: string;
+  /** "draft", "scheduled", "sending", "sent", "cancelled" or "held". */
   status: string;
+  /** Why it's held, or why a due scheduled campaign is waiting. Null otherwise. */
+  hold: CampaignHold | null;
+  /** The saved template it started from, if any. */
+  sourceTemplate: { id: string; name: string | null; version: number | null } | null;
   scheduledAt: string | null;
   sentAt: string | null;
   createdAt: string;

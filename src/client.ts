@@ -12,7 +12,7 @@ import { CampaignsResource } from "./campaigns";
 import { AutomationsResource } from "./automations";
 import { TemplatesResource } from "./templates";
 
-export const VERSION = "1.0.1";
+export const VERSION = "1.1.0";
 
 /** Query-string values; `undefined` and `null` are left out. */
 export type Query = Record<string, string | number | boolean | undefined | null>;
@@ -25,8 +25,8 @@ export interface CallOptions {
   form?: FormData;
   query?: Query;
   headers?: Record<string, string>;
-  /** `"text"` returns the raw body (e.g. CSV) instead of parsing JSON. */
-  responseType?: "json" | "text";
+  /** `"text"` returns the raw body (e.g. CSV); `"bytes"` a `Uint8Array` (e.g. a PDF). */
+  responseType?: "json" | "text" | "bytes";
 }
 
 export class Quolle {
@@ -120,7 +120,8 @@ export class Quolle {
     const { body, form, query, headers: extraHeaders, responseType = "json" } = opts;
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.apiKey}`,
-      Accept: responseType === "text" ? "text/csv, text/plain, */*" : "application/json",
+      Accept:
+        responseType === "text" ? "text/csv, text/plain, */*" : responseType === "bytes" ? "*/*" : "application/json",
       "User-Agent": `quolle-node/${VERSION}`,
       ...extraHeaders,
     };
@@ -164,6 +165,7 @@ export class Quolle {
       }
       clearTimeout(timeoutId);
 
+      if (res.ok && responseType === "bytes") return new Uint8Array(await res.arrayBuffer()) as T;
       const text = await res.text();
       if (res.ok && responseType === "text") return text as T;
       let data: Record<string, unknown> = {};

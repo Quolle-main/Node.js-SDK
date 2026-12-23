@@ -1,6 +1,6 @@
 {
   "name": "@quolle/sdk",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Official Node.js SDK for Quolle: transactional email, contacts, campaigns and automations",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

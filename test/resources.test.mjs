@@ -339,3 +339,120 @@ test("a refused resume says why, with the API's code", async () => {
     });
   await assert.rejects(client().campaigns.resume("b1"), (e) => e instanceof QuolleError && e.code === "subscription_past_due" && e.statusCode === 402);
 });
+
+test("emails: reschedule, attachments, share, and the new send fields", async () => {
+  const calls = recordAll({ attachments: [{ filename: "a.pdf" }], url: "https://x", expiresAt: "t" });
+  const q = client();
+  await q.emails.send({
+    from: "a@acme.com", to: "b@x.com", cc: ["c@x.com"], bcc: "d@x.com",
+    replyTo: ["r1@acme.com", "r2@acme.com"], headers: { "X-Ref": "1" }, topicId: "t1",
+    subject: "Hi", html: "<p>Hi</p>",
+  });
+  await q.emails.reschedule("e1", new Date("2027-01-02T03:04:05Z"));
+  assert.equal((await q.emails.attachments("e1"))[0].filename, "a.pdf");
+  await q.emails.share("e1", { expiresInHours: 4 });
+  assert.deepEqual(calls.map((c) => c.line), [
+    "POST /v1/emails/send",
+    "PATCH /v1/emails/e1",
+    "GET /v1/emails/e1/attachments",
+    "POST /v1/emails/e1/share",
+  ]);
+  assert.deepEqual(calls[0].body.cc, ["c@x.com"]);
+  assert.deepEqual(calls[0].body.headers, { "X-Ref": "1" });
+  assert.equal(calls[0].body.topicId, "t1");
+  assert.deepEqual(calls[1].body, { scheduledAt: "2027-01-02T03:04:05.000Z" });
+  assert.deepEqual(calls[3].body, { expiresInHours: 4 });
+});
+
+test("keys, templates, suppressions and domains additions hit the right routes", async () => {
+  const calls = recordAll({ template: { id: "t2" } });
+  const q = client();
+  await q.apiKeys.rename("k1", "Staging");
+  assert.equal((await q.templates.publish("t1")).id, "t2");
+  assert.equal((await q.templates.duplicate("t1", { slug: "welcome-v2" })).id, "t2");
+  await q.suppressions.createMany(["a@x.com", "b@x.com"]);
+  await q.suppressions.removeMany(["a@x.com"]);
+  await q.domains.records("d1");
+  await q.domains.records("d1", { check: true });
+  assert.deepEqual(calls.map((c) => c.line), [
+    "PATCH /v1/keys/k1",
+    "POST /v1/templates/t1/publish",
+    "POST /v1/templates/t1/duplicate",
+    "POST /v1/suppressions/batch",
+    "POST /v1/suppressions/batch/remove",
+    "GET /v1/domains/d1/records",
+    "GET /v1/domains/d1/records?check=true",
+  ]);
+  assert.deepEqual(calls[0].body, { name: "Staging" });
+  assert.deepEqual(calls[2].body, { slug: "welcome-v2" });
+  assert.deepEqual(calls[3].body, { emails: ["a@x.com", "b@x.com"] });
+});
+
+test("campaign drafts and paging hit the right routes", async () => {
+  const calls = recordAll({ draft: { id: "cmp1" }, broadcasts: [], has_more: false });
+  const q = client();
+  await q.campaigns.list({ limit: 10, after: "cmp0" });
+  assert.equal((await q.campaigns.createDraft({ name: "Feb" }, { idempotencyKey: "k-1" })).id, "cmp1");
+  await q.campaigns.updateDraft("cmp1", { subject: "Hello", segmentId: null });
+  await q.campaigns.duplicate("cmp1");
+  await q.campaigns.sendDraft("cmp1", { scheduledAt: "2027-01-02T09:00:00Z" }, { idempotencyKey: "k-2" });
+  await q.campaigns.sendDraft("cmp1");
+  await q.campaigns.deleteDraft("cmp1");
+  assert.deepEqual(calls.map((c) => c.line), [
+    "GET /v1/broadcasts?limit=10&after=cmp0",
+    "POST /v1/broadcasts/drafts",
+    "PATCH /v1/broadcasts/cmp1",
+    "POST /v1/broadcasts/cmp1/duplicate",
+    "POST /v1/broadcasts/cmp1/send",
+    "POST /v1/broadcasts/cmp1/send",
+    "DELETE /v1/broadcasts/cmp1",
+  ]);
+  assert.equal(calls[1].headers["Idempotency-Key"], "k-1");
+  assert.deepEqual(calls[2].body, { subject: "Hello", segmentId: null });
+  assert.deepEqual(calls[4].body, { scheduledAt: "2027-01-02T09:00:00Z" });
+  assert.equal(calls[4].headers["Idempotency-Key"], "k-2");
+  assert.deepEqual(calls[5].body, {});
+});
+
+test("account-wide contacts, properties, imports and request logs hit the right routes", async () => {
+  const calls = recordAll({ contact: { id: "c1" }, contacts: [], segments: [], properties: [], property: { id: "p1" }, imports: [], import: { id: "i1" }, log: { id: "req1" }, data: [], has_more: false });
+  const q = client();
+  await q.contacts.listAll({ email: "ada", unsubscribed: false, limit: 50 });
+  assert.equal((await q.contacts.retrieve("ada@x.com")).id, "c1");
+  await q.contacts.add({ email: "ada@x.com", listIds: ["l1", "l2"] });
+  await q.contacts.update("c1", { metadata: { plan: null }, unsubscribed: true });
+  await q.contacts.addToList("c1", "l1");
+  await q.contacts.removeFromList("c1", "l1");
+  await q.contacts.segments("c1");
+  await q.contacts.delete("c1");
+  await q.contacts.list("l1", { after: "c9", limit: 20 });
+  await q.contacts.properties.list();
+  await q.contacts.properties.create({ key: "plan", type: "string" });
+  await q.contacts.properties.update("p1", { description: "Billing plan" });
+  await q.contacts.properties.remove("p1");
+  await q.contacts.imports.list({ limit: 5 });
+  assert.equal((await q.contacts.imports.get("i1")).id, "i1");
+  await q.requestLogs.list({ status: "4xx", method: "POST", apiKeyId: "k1" });
+  assert.equal((await q.requestLogs.get("req1")).id, "req1");
+  assert.deepEqual(calls.map((c) => c.line), [
+    "GET /v1/contacts?email=ada&unsubscribed=false&limit=50",
+    "GET /v1/contacts/ada%40x.com",
+    "POST /v1/contacts",
+    "PATCH /v1/contacts/c1",
+    "POST /v1/contacts/c1/lists/l1",
+    "DELETE /v1/contacts/c1/lists/l1",
+    "GET /v1/contacts/c1/segments",
+    "DELETE /v1/contacts/c1",
+    "GET /v1/contacts/l1?after=c9&limit=20",
+    "GET /v1/contacts/properties",
+    "POST /v1/contacts/properties",
+    "PATCH /v1/contacts/properties/p1",
+    "DELETE /v1/contacts/properties/p1",
+    "GET /v1/contacts/imports?limit=5",
+    "GET /v1/contacts/imports/i1",
+    "GET /v1/request-logs?status=4xx&method=POST&apiKeyId=k1",
+    "GET /v1/request-logs/req1",
+  ]);
+  assert.deepEqual(calls[2].body, { email: "ada@x.com", listIds: ["l1", "l2"] });
+  assert.deepEqual(calls[3].body, { metadata: { plan: null }, unsubscribed: true });
+});

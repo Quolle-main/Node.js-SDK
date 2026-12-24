@@ -46,6 +46,24 @@ await quolle.emails.send({
 });
 ```
 
+### Copies, reply-to and headers
+
+```typescript
+await quolle.emails.send({
+  from: "hello@mail.yourdomain.com",
+  to: "ada@example.com",
+  cc: "accounts@example.com",                  // to + cc + bcc: at most 50 addresses
+  bcc: ["audit@yourdomain.com"],
+  replyTo: ["support@yourdomain.com", "ada.manager@yourdomain.com"],  // up to 10
+  headers: { "X-Entity-Ref-ID": "order-1042" }, // up to 12 of your own headers
+  topicId: "topic_product_news",               // skipped if the contact opted out of it
+  subject: "Your order",
+  html: "<p>…</p>",
+});
+```
+
+`cc` and `bcc` aren't accepted on `sendBatch`.
+
 ### Templates
 
 ```typescript
@@ -125,6 +143,10 @@ console.log(email.status);      // queued | sending | sent | delivered | bounced
 console.log(email.opensCount);
 
 await quolle.emails.cancel("a1b2c3d4-..."); // only while status === "scheduled"
+await quolle.emails.reschedule("a1b2c3d4-...", new Date("2027-01-05T09:00:00Z")); // move it instead
+
+const files = await quolle.emails.attachments("a1b2c3d4-..."); // names, types and sizes it carried
+const { url } = await quolle.emails.share("a1b2c3d4-...", { expiresInHours: 24 }); // a view-only link
 ```
 
 ## Error handling
@@ -184,12 +206,18 @@ These need a **full-access** API key. A sending-only key gets `403` with code `r
 const { domain, dnsRecords } = await quolle.domains.create("mail.example.com");
 await quolle.domains.verify(domain.id);           // check DNS now
 const domains = await quolle.domains.list();      // status and warm-up for each
+await quolle.domains.records(domain.id, { check: true }); // each record's DNS status, and what was found
 await quolle.domains.remove(domain.id);
 
 // API keys
 const { key } = await quolle.apiKeys.create({ name: "web app", scope: "sending", domains: ["mail.example.com"] });
 const keys = await quolle.apiKeys.list();          // previews only; `key` is shown once
+await quolle.apiKeys.rename(keys[0].id, "web app (old)");
 await quolle.apiKeys.remove(keys[0].id);
+
+// Every request made with your keys in the last 30 days
+const { data, has_more } = await quolle.requestLogs.list({ status: "4xx", limit: 50 });
+const older = await quolle.requestLogs.list({ after: data[data.length - 1].id });
 
 // Webhook endpoints
 const hook = await quolle.webhooks.create({ url: "https://example.com/hooks/quolle", events: ["email.delivered", "email.bounced"] });
@@ -230,6 +258,24 @@ const form = await quolle.contacts.lists.setSignupForm(list.id, { enabled: true,
 console.log(form.embedHtml);
 ```
 
+A contact belongs to your account, once per address; lists group them. Methods that take a contact accept its id or its email address:
+
+```ts
+await quolle.contacts.add({ email: "grace@example.com", listIds: [list.id] });   // or on no list at all
+const page = await quolle.contacts.listAll({ email: "example.com", limit: 100 }); // then { after: lastId }
+const grace = await quolle.contacts.retrieve("grace@example.com");                // with its lists and topic opt-outs
+await quolle.contacts.update(grace.id, { metadata: { plan: "pro", trial: null } }); // merged; null removes a key
+await quolle.contacts.addToList(grace.id, otherList.id);
+await quolle.contacts.removeFromList(grace.id, list.id);
+await quolle.contacts.segments(grace.id);                                         // segments it matches now
+await quolle.contacts.delete(grace.id);                                           // off every list
+
+// Typed fields: a declared field's values must match its type
+await quolle.contacts.properties.create({ key: "renewsOn", type: "date", description: "Next renewal" });
+// Each CSV import and what came of it
+const { imports } = await quolle.contacts.imports.list();
+```
+
 Segments, topics, suppressions and the blocklist work the same way:
 
 ```ts
@@ -238,6 +284,8 @@ await quolle.segments.preview(pro.rule);            // { total, sample }
 
 await quolle.topics.create({ name: "Product news" }); // kinds of mail a contact can opt out of
 await quolle.suppressions.create("bounced@example.com");
+await quolle.suppressions.createMany(["a@example.com", "b@example.com"]);  // up to 100
+const { removed, failed } = await quolle.suppressions.removeMany(["a@example.com"]); // failed says why
 await quolle.blocklist.create("competitor.example");  // an address or a whole domain
 ```
 
@@ -263,6 +311,21 @@ const { links } = await quolle.campaigns.links(sent.id);           // what peopl
 fs.writeFileSync("report.pdf", await quolle.campaigns.report(sent.id));                 // or { format: "xlsx" }
 await quolle.campaigns.cancel(sent.id);
 ```
+
+### Drafts
+
+Save a campaign and send it later. Every field is optional until you send:
+
+```ts
+const d = await quolle.campaigns.createDraft({ name: "February promo", listId: list.id });
+await quolle.campaigns.updateDraft(d.id, { subject: "February offers", html: "<p>…</p>", from: "Acme <news@mail.example.com>" });
+(await quolle.campaigns.get(d.id)).draft;              // the saved content
+await quolle.campaigns.sendDraft(d.id, {}, { idempotencyKey: `send-${d.id}` }); // or { scheduledAt }
+const copy = await quolle.campaigns.duplicate(sent.id); // any campaign, as a new draft
+await quolle.campaigns.deleteDraft(copy.id);
+```
+
+A draft that's missing something gets a `400` from `sendDraft`, naming the fields, and stays a draft. `campaigns.list()` takes `{ limit, after, before }`; `listPage()` also returns `has_more`.
 
 Start from a saved template: `const t = await quolle.campaigns.fromTemplate(templateId)` gives its subject and HTML (layout included), and `unknownFields` lists merge tags no contact has. Pass `templateId: t.templateId` to `create` to record where it came from.
 
@@ -317,6 +380,10 @@ await quolle.emails.send({ from: "Acme <hello@mail.example.com>", to: "ada@examp
 const tpl = (await quolle.templates.list()).find((t) => t.slug === "welcome");
 await quolle.templates.update(tpl.id, { subject: "Welcome aboard, {{name}}" });
 const history = await quolle.templates.versions(tpl.id);
+
+const copy = await quolle.templates.duplicate(tpl.id);   // a draft copy, "welcome-copy"
+await quolle.templates.update(copy.id, { body: "<p>…</p>" });
+await quolle.templates.publish(copy.id);                 // drafts can't be sent until published
 ```
 
 ## Anything else

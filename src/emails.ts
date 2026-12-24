@@ -1,5 +1,5 @@
 import type { Quolle } from "./client";
-import type { SendEmailPayload, USSDEmailPayload, Email, SendOptions } from "./types";
+import type { SendEmailPayload, USSDEmailPayload, Email, SendOptions, EmailAttachmentRecord, ShareLink } from "./types";
 
 function idemHeaders(options?: SendOptions): Record<string, string> | undefined {
   return options?.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : undefined;
@@ -30,6 +30,31 @@ export class EmailsResource {
     return this.client
       .request<{ email: Email }>("GET", `/v1/emails/${encodeURIComponent(id)}`)
       .then((r) => r.email);
+  }
+
+  /**
+   * Move a scheduled email to another time. Same rules as scheduling: in the
+   * future, at most 90 days ahead. Only a `scheduled` email can be moved (409
+   * otherwise). Sending-only keys can call this.
+   */
+  async reschedule(id: string, scheduledAt: string | Date): Promise<{ id: string; scheduledAt: string; status: "scheduled" }> {
+    const when = scheduledAt instanceof Date ? scheduledAt.toISOString() : scheduledAt;
+    return this.client.call("PATCH", `/v1/emails/${encodeURIComponent(id)}`, { body: { scheduledAt: when } });
+  }
+
+  /** What the email carried: name, type, size. Quolle keeps the record, not the files. */
+  async attachments(id: string): Promise<EmailAttachmentRecord[]> {
+    return this.client
+      .call<{ attachments: EmailAttachmentRecord[] }>("GET", `/v1/emails/${encodeURIComponent(id)}/attachments`)
+      .then((r) => r.attachments);
+  }
+
+  /**
+   * A link that shows the email as sent, without account access. Lasts 24 hours
+   * by default, `expiresInHours` 1–168, and can't be withdrawn early.
+   */
+  async share(id: string, params: { expiresInHours?: number } = {}): Promise<ShareLink> {
+    return this.client.call("POST", `/v1/emails/${encodeURIComponent(id)}/share`, { body: params });
   }
 
   /** Cancel a scheduled email that has not yet been sent. */

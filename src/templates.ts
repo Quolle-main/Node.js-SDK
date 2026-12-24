@@ -43,6 +43,22 @@ export class TemplatesResource {
     return this.client.call("DELETE", `/v1/templates/${enc(id)}`);
   }
 
+  /** Publish a draft: it becomes sendable. Changes nothing else, and writes no version. */
+  async publish(id: string): Promise<Template> {
+    return this.client.call<{ template: Template }>("POST", `/v1/templates/${encodeURIComponent(id)}/publish`).then((r) => r.template);
+  }
+
+  /**
+   * Copy a template to change without touching the original. The copy is a
+   * draft with its own history; `slug` defaults to the original's plus
+   * `-copy` (then `-copy-2`, …), `name` to the original's plus "(copy)".
+   */
+  async duplicate(id: string, params: { slug?: string; name?: string } = {}): Promise<Template> {
+    return this.client
+      .call<{ template: Template }>("POST", `/v1/templates/${encodeURIComponent(id)}/duplicate`, { body: params })
+      .then((r) => r.template);
+  }
+
   /** Version history, newest first. */
   async versions(id: string): Promise<TemplateVersion[]> {
     return this.client

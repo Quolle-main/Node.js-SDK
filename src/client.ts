@@ -11,8 +11,9 @@ import { BlocklistResource } from "./blocklist";
 import { CampaignsResource } from "./campaigns";
 import { AutomationsResource } from "./automations";
 import { TemplatesResource } from "./templates";
+import { RequestLogsResource } from "./requestLogs";
 
-export const VERSION = "1.1.0";
+export const VERSION = "1.2.0";
 
 /** Query-string values; `undefined` and `null` are left out. */
 export type Query = Record<string, string | number | boolean | undefined | null>;
@@ -50,6 +51,8 @@ export class Quolle {
   readonly campaigns: CampaignsResource;
   readonly automations: AutomationsResource;
   readonly templates: TemplatesResource;
+  /** Every request made with your API keys in the last 30 days. */
+  readonly requestLogs: RequestLogsResource;
 
   /**
    * @param apiKeyOrConfig  An API key string, or a config object. If omitted,
@@ -93,6 +96,7 @@ export class Quolle {
     this.campaigns = new CampaignsResource(this);
     this.automations = new AutomationsResource(this);
     this.templates = new TemplatesResource(this);
+    this.requestLogs = new RequestLogsResource(this);
   }
 
   /** Set an idempotency key for the NEXT request (legacy; prefer the per-call option). */

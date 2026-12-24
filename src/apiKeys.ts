@@ -18,6 +18,11 @@ export class ApiKeysResource {
     return this.client.request("POST", "/v1/keys", params);
   }
 
+  /** Rename a key. Only the name changes; the key keeps working. */
+  async rename(id: string, name: string): Promise<{ id: string; name: string }> {
+    return this.client.call("PATCH", `/v1/keys/${encodeURIComponent(id)}`, { body: { name } });
+  }
+
   /** Revoke a key. Requests made with it fail from now on. */
   async remove(id: string): Promise<{ message: string }> {
     return this.client.request("DELETE", `/v1/keys/${encodeURIComponent(id)}`);

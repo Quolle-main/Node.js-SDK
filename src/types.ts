@@ -31,7 +31,20 @@ export interface SendOptions {
 interface SendEmailShared {
   from: string;
   to: string | string[];
-  replyTo?: string;
+  /** Copies, shown to everyone. `to`, `cc` and `bcc` together take at most 50 addresses. Not on sendBatch. */
+  cc?: string | string[];
+  /** Blind copies, not shown to the other recipients. Counted in the same 50. Not on sendBatch. */
+  bcc?: string | string[];
+  /** Where replies go: one address, or up to 10. */
+  replyTo?: string | string[];
+  /**
+   * Extra email headers, up to 12, such as `{ "X-Entity-Ref-ID": "order-123" }`.
+   * Values are printable ASCII, 1–995 characters. Headers Quolle sets (From,
+   * To, Subject, Message-ID, List-Unsubscribe, X-SES-*, X-Quolle-*, …) are refused.
+   */
+  headers?: Record<string, string>;
+  /** The topic this email is about: contacts who opted out of it are skipped. */
+  topicId?: string;
   scheduledAt?: string;
   attachments?: Attachment[];
   metadata?: Record<string, unknown>;
@@ -71,6 +84,8 @@ export interface USSDEmailPayload {
   html: string;
   text?: string;
   replyTo?: string;
+  cc?: string | string[];
+  bcc?: string | string[];
   metadata?: Record<string, unknown>;
 }
 
@@ -313,7 +328,9 @@ export interface Contact {
 
 export interface ContactPage {
   contacts: Contact[];
-  pagination: { total: number; page: number; limit: number; pages: number };
+  /** Page-number responses only. Cursor responses (`after`/`before`) carry just `has_more`. */
+  pagination?: { total: number; page: number; limit: number; pages: number };
+  has_more?: boolean;
 }
 
 export interface CreateContactParams {
@@ -558,6 +575,8 @@ export interface Campaign {
   createdAt: string;
   stats: Record<string, unknown>;
   dispatch: Record<string, unknown>;
+  /** A draft's content, present only while the campaign is a draft. */
+  draft?: DraftContent;
   recipients: {
     email: string;
     status: string;
@@ -757,4 +776,171 @@ export interface CampaignPreflight {
   /** False when any issue is `blocking`: the campaign would be refused. */
   ok: boolean;
   issues: { code: string; severity: "blocking" | "warning"; message: string; fix: string }[];
+}
+
+// ── Added 24 Dec 2026 ─────────────────────────────────────────────────────────
+
+/** Cursor paging: the id of the last row you have (`after`) or the first (`before`). */
+export interface CursorParams {
+  limit?: number;
+  after?: string;
+  before?: string;
+}
+
+/** What an email carried. Quolle keeps the record, not the files. */
+export interface EmailAttachmentRecord {
+  filename: string;
+  contentType: string | null;
+  /** Bytes, for files sent as `content`. */
+  size: number | null;
+  contentId?: string;
+  path?: string;
+}
+
+export interface ShareLink {
+  url: string;
+  expiresAt: string;
+}
+
+export interface CampaignPage {
+  broadcasts: CampaignSummary[];
+  has_more: boolean;
+}
+
+/** A draft's fields. All optional; `null` clears one. */
+export interface DraftParams {
+  name?: string | null;
+  listId?: string | null;
+  from?: string;
+  replyTo?: string | null;
+  subject?: string;
+  html?: string;
+  topicId?: string | null;
+  segmentId?: string | null;
+  /** Start from a saved template (its id or slug). */
+  templateId?: string | null;
+}
+
+export interface DraftContent {
+  listId: string | null;
+  fromAddress: string;
+  replyTo: string | null;
+  subject: string;
+  html: string;
+  topicId: string | null;
+  segmentId: string | null;
+  sourceTemplateId: string | null;
+}
+
+export interface CampaignDraft extends DraftContent {
+  id: string;
+  name: string | null;
+  status: "draft" | string;
+  createdAt: string;
+}
+
+export type SendDraftResult =
+  | { id: string; status: "sending"; recipientCount: number }
+  | { id: string; status: "scheduled"; scheduledAt: string; estimatedRecipients: number };
+
+export interface BatchSuppressResult {
+  suppressed: number;
+  data: { email: string; reason: string; createdAt: string }[];
+}
+
+export interface BatchUnsuppressResult {
+  removed: string[];
+  /** Addresses that stayed, each with why (complaint, unsubscribe, bounced again). */
+  failed: { email: string; code: string; error: string }[];
+}
+
+/** A contact read on its own: its lists, and the topics it opted out of. */
+export interface ContactDetail extends Contact {
+  lists: { id: string; name: string }[];
+  optedOutOfTopics: string[];
+}
+
+export interface AccountContactsParams extends CursorParams {
+  /** Part of an address. */
+  email?: string;
+  listId?: string;
+  unsubscribed?: boolean;
+}
+
+export interface AccountContactPage {
+  contacts: Contact[];
+  has_more: boolean;
+}
+
+export interface CreateAccountContactParams extends CreateContactParams {
+  phone?: string;
+  /** Lists to add it to, up to 20. None is fine: it's still in your account. */
+  listIds?: string[];
+}
+
+export interface UpdateContactParams {
+  firstName?: string | null;
+  lastName?: string | null;
+  phone?: string | null;
+  /** Merged: keys given replace those keys, `null` removes one, the rest stay. */
+  metadata?: Record<string, unknown>;
+  /** Only `true`: opting back in is the contact's to do. */
+  unsubscribed?: true;
+}
+
+export type ContactPropertyType = "string" | "number" | "boolean" | "date";
+
+export interface ContactProperty {
+  id: string;
+  key: string;
+  type: ContactPropertyType;
+  description: string | null;
+  createdAt: string;
+  [key: string]: unknown;
+}
+
+export interface ContactImport {
+  id: string;
+  listId: string | null;
+  status: string;
+  imported: number;
+  updated: number;
+  duplicates: number;
+  skipped: number;
+  createdAt: string;
+  /** Only on `imports.get()`. */
+  summary?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface ContactImportPage {
+  imports: ContactImport[];
+  has_more: boolean;
+}
+
+export interface RequestLog {
+  id: string;
+  apiKeyId: string | null;
+  method: string;
+  path: string;
+  route: string | null;
+  status: number;
+  durationMs: number;
+  userAgent: string | null;
+  ip: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+}
+
+export interface RequestLogParams extends CursorParams {
+  /** An exact status (`422`) or a class (`"4xx"`). */
+  status?: number | string;
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  apiKeyId?: string;
+}
+
+export interface RequestLogPage {
+  data: RequestLog[];
+  has_more: boolean;
 }

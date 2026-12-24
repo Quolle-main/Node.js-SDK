@@ -2,6 +2,20 @@
 
 All notable changes to this package. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.2.0 — 2026-12-24
+
+### Added
+- Sending: `cc`, `bcc`, several `replyTo` addresses (up to 10), your own `headers` (up to 12), and `topicId` on `emails.send`.
+- `emails.reschedule(id, scheduledAt)`, `emails.attachments(id)` and `emails.share(id, { expiresInHours })`.
+- Campaign drafts: `campaigns.createDraft`, `updateDraft`, `duplicate`, `deleteDraft` and `sendDraft`. A draft's content is on `get(id).draft`. `campaigns.list({ limit, after, before })` and `campaigns.listPage()` with `has_more`.
+- Account-wide contacts: `contacts.listAll`, `retrieve`, `add`, `update`, `delete`, `addToList`, `removeFromList` and `segments`, by id or email address. `contacts.properties` (typed fields) and `contacts.imports` (CSV import history). `contacts.list` takes `after` / `before`.
+- `requestLogs.list()` and `requestLogs.get(id)`: every request made with your keys in the last 30 days.
+- `apiKeys.rename`, `templates.publish`, `templates.duplicate`, `suppressions.createMany` and `suppressions.removeMany`.
+- `domains.records(id, { check: true })`: each record's DNS status and the value found.
+
+### Changed
+- `ContactPage.pagination` is optional: cursor-paged responses carry `has_more` instead.
+
 ## 1.1.0 — 2026-12-24
 
 ### Added

@@ -13,6 +13,11 @@ import type {
   MarketingPlanUsage,
   CampaignLinks,
   TemplateForCampaign,
+  CampaignPage,
+  CursorParams,
+  DraftParams,
+  CampaignDraft,
+  SendDraftResult,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -25,11 +30,64 @@ const enc = encodeURIComponent;
 export class CampaignsResource {
   constructor(private readonly client: Quolle) {}
 
-  /** Campaigns, newest first, with delivery and engagement counts. */
-  async list(): Promise<CampaignSummary[]> {
+  /** Campaigns, newest first, with delivery and engagement counts (50 by default; see `listPage`). */
+  async list(params: CursorParams = {}): Promise<CampaignSummary[]> {
+    return this.listPage(params).then((r) => r.broadcasts);
+  }
+
+  /**
+   * One page of campaigns with `has_more`: `limit` up to 100, then `after` the
+   * last id for the next page.
+   */
+  async listPage(params: CursorParams = {}): Promise<CampaignPage> {
+    return this.client.call("GET", "/v1/broadcasts", { query: { ...params } });
+  }
+
+  // ── Drafts ────────────────────────────────────────────────────────────────
+
+  /**
+   * Save a campaign without sending it. Every field is optional; send it later
+   * with `sendDraft`. Read it back with `get(id)`: a draft carries `draft`.
+   */
+  async createDraft(params: DraftParams = {}, options: { idempotencyKey?: string } = {}): Promise<CampaignDraft> {
     return this.client
-      .call<{ broadcasts: CampaignSummary[] }>("GET", "/v1/broadcasts")
-      .then((r) => r.broadcasts);
+      .call<{ draft: CampaignDraft }>("POST", "/v1/broadcasts/drafts", {
+        body: params,
+        headers: options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : undefined,
+      })
+      .then((r) => r.draft);
+  }
+
+  /** Change a draft: only the fields given; `null` clears one. 409 once it isn't a draft. */
+  async updateDraft(id: string, params: DraftParams): Promise<CampaignDraft> {
+    return this.client.call<{ draft: CampaignDraft }>("PATCH", `/v1/broadcasts/${enc(id)}`, { body: params }).then((r) => r.draft);
+  }
+
+  /** Copy any campaign, sent or not, into a new draft with no recipients or results. */
+  async duplicate(id: string): Promise<CampaignDraft> {
+    return this.client.call<{ draft: CampaignDraft }>("POST", `/v1/broadcasts/${enc(id)}/duplicate`).then((r) => r.draft);
+  }
+
+  /** Delete a draft. A campaign that was scheduled or sent keeps its history (409); cancel it instead. */
+  async deleteDraft(id: string): Promise<{ id: string; deleted: true }> {
+    return this.client.call("DELETE", `/v1/broadcasts/${enc(id)}`);
+  }
+
+  /**
+   * Send a draft now, or at `scheduledAt`. It goes through the same checks as
+   * `create`; an incomplete draft gets 400 with `fields` naming what's missing
+   * and stays a draft. Pass `idempotencyKey` so a retry can't send it twice.
+   */
+  async sendDraft(
+    id: string,
+    params: { scheduledAt?: string | Date } = {},
+    options: { idempotencyKey?: string } = {}
+  ): Promise<SendDraftResult> {
+    const scheduledAt = params.scheduledAt instanceof Date ? params.scheduledAt.toISOString() : params.scheduledAt;
+    return this.client.call("POST", `/v1/broadcasts/${enc(id)}/send`, {
+      body: scheduledAt ? { scheduledAt } : {},
+      headers: options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : undefined,
+    });
   }
 
   /**

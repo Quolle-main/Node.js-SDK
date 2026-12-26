@@ -456,3 +456,60 @@ test("account-wide contacts, properties, imports and request logs hit the right 
   assert.deepEqual(calls[2].body, { email: "ada@x.com", listIds: ["l1", "l2"] });
   assert.deepEqual(calls[3].body, { metadata: { plan: null }, unsubscribed: true });
 });
+
+test("purchases hit the right routes and unwrap their answers", async () => {
+  const calls = recordAll({ purchase: { orderId: "1001", amount: 15000 }, duplicate: false, data: [{ orderId: "1001" }], has_more: true });
+  const q = client();
+  const r = await q.purchases.report({ orderId: "1001", email: "ada@acme.com", amount: 15000, currency: "NGN", code: "XMAS-7KQ2MP4D" });
+  assert.equal(r.duplicate, false);
+  const page = await q.purchases.list({ campaignId: "bc_1", limit: 10 });
+  assert.equal(page.has_more, true);
+  assert.equal(page.data[0].orderId, "1001");
+  assert.equal((await q.purchases.get("order #7")).orderId, "1001");
+  await q.purchases.refund("1001");
+  assert.deepEqual(calls.map((c) => c.line), [
+    "POST /v1/purchases",
+    "GET /v1/purchases?campaignId=bc_1&limit=10",
+    "GET /v1/purchases/order%20%237",
+    "POST /v1/purchases/1001/refund",
+  ]);
+  assert.deepEqual(calls[0].body, { orderId: "1001", email: "ada@acme.com", amount: 15000, currency: "NGN", code: "XMAS-7KQ2MP4D" });
+});
+
+test("offers hit the right routes and unwrap their answers", async () => {
+  const calls = recordAll({
+    offer: { id: "of_1", name: "Xmas" },
+    data: [{ id: "of_1" }],
+    has_more: false,
+    upload: { added: 2, duplicates: 0, invalid: [] },
+    code: { code: "XMAS-7KQ2MP4D", valid: true, reason: null },
+  });
+  const q = client();
+  await q.offers.create({ name: "Xmas", kind: "generated", prefix: "XMAS", expiresAt: "2026-12-31T23:59:59Z" });
+  assert.equal((await q.offers.list({ includeArchived: true }))[0].id, "of_1");
+  assert.equal((await q.offers.get("of_1")).name, "Xmas");
+  await q.offers.update("of_1", { archived: true });
+  assert.equal((await q.offers.uploadCodes("of_1", ["A1B2C3", "D4E5F6"])).upload.added, 2);
+  await q.offers.listCodes("of_1", { status: "available", limit: 100 });
+  assert.equal((await q.offers.checkCode(" xmas-7kq2mp4d ")).valid, true);
+  await q.offers.redeemCode("XMAS-7KQ2MP4D", { orderId: "1001" });
+  assert.deepEqual(calls.map((c) => c.line), [
+    "POST /v1/offers",
+    "GET /v1/offers?includeArchived=true",
+    "GET /v1/offers/of_1",
+    "PATCH /v1/offers/of_1",
+    "POST /v1/offers/of_1/codes",
+    "GET /v1/offers/of_1/codes?status=available&limit=100",
+    "GET /v1/offers/codes/xmas-7kq2mp4d",
+    "POST /v1/offers/codes/XMAS-7KQ2MP4D/redeem",
+  ]);
+  assert.deepEqual(calls[4].body, { codes: ["A1B2C3", "D4E5F6"] });
+  assert.deepEqual(calls[7].body, { orderId: "1001" });
+});
+
+test("a campaign takes an offer", async () => {
+  const calls = recordAll({ id: "bc_1", draft: {} });
+  const q = client();
+  await q.campaigns.create({ listId: "l1", from: "a@acme.com", subject: "Gift", html: "<p>{{offerCode}}</p>", offerId: "of_1" });
+  assert.equal(calls[0].body.offerId, "of_1");
+});

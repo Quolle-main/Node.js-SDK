@@ -471,6 +471,12 @@ export interface CampaignParams {
   topicId?: string | null;
   /** Only the list's contacts matching this saved segment. */
   segmentId?: string | null;
+  /**
+   * A coupon offer (`offers.create`). Each recipient is given their own code,
+   * shown in the message as {{offerCode}}. An uploaded offer must have a code
+   * left for every recipient.
+   */
+  offerId?: string | null;
 }
 
 export interface CreateCampaignParams extends CampaignParams {
@@ -570,6 +576,10 @@ export interface Campaign {
   hold: CampaignHold | null;
   /** The saved template it started from, if any. */
   sourceTemplate: { id: string; name: string | null; version: number | null } | null;
+  /** The coupon offer it handed out, if any. */
+  offer?: { id: string; name: string; description: string | null; kind: OfferKind } | null;
+  /** What it earned. Null for a draft. */
+  revenue?: CampaignRevenue | null;
   scheduledAt: string | null;
   sentAt: string | null;
   createdAt: string;
@@ -819,6 +829,8 @@ export interface DraftParams {
   segmentId?: string | null;
   /** Start from a saved template (its id or slug). */
   templateId?: string | null;
+  /** A coupon offer; each recipient gets their own code. */
+  offerId?: string | null;
 }
 
 export interface DraftContent {
@@ -829,6 +841,7 @@ export interface DraftContent {
   html: string;
   topicId: string | null;
   segmentId: string | null;
+  offerId?: string | null;
   sourceTemplateId: string | null;
 }
 
@@ -943,4 +956,162 @@ export interface RequestLogParams extends CursorParams {
 export interface RequestLogPage {
   data: RequestLog[];
   has_more: boolean;
+}
+
+// ── Purchases: what a campaign earned ─────────────────────────────────────────
+
+export interface PurchaseParams {
+  /** Your order number. Reporting it again records nothing new (`duplicate: true`). */
+  orderId: string;
+  /** The buyer. Or give `contactId`. */
+  email?: string;
+  contactId?: string;
+  /** The total paid in major units: 15000.5 is ₦15,000.50. A string is accepted. */
+  amount: number | string;
+  /** Three letters. Defaults to NGN. */
+  currency?: string;
+  /** The coupon code used, if any. A Quolle offer code is marked redeemed. */
+  code?: string;
+  /** ISO 8601: when it was paid. Defaults to now. */
+  occurredAt?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface Purchase {
+  id: string;
+  orderId: string;
+  email: string;
+  contactId: string | null;
+  amount: number;
+  currency: string;
+  /** How it arrived: "api", "snippet", "shopify" or "woocommerce". */
+  source: string;
+  occurredAt: string;
+  refundedAt: string | null;
+  couponCode: string | null;
+  /** The campaign credited, if any. */
+  campaignId: string | null;
+  /** "code" (its coupon was used) or "click" (last campaign clicked within 7 days). */
+  attributedBy: "code" | "click" | null;
+  clickedAt: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface RecordedPurchase {
+  purchase: Purchase;
+  /** The order was already recorded; nothing changed. */
+  duplicate: boolean;
+}
+
+export interface ListPurchasesParams {
+  campaignId?: string;
+  email?: string;
+  limit?: number;
+  /** Cursor paging: an id from the previous page. */
+  after?: string;
+  before?: string;
+}
+
+export interface PurchasePage {
+  data: Purchase[];
+  has_more: boolean;
+}
+
+export interface CampaignRevenue {
+  purchases: number;
+  buyers: number;
+  /** Per currency, refunds left out. */
+  revenue: { currency: string; amount: number }[];
+  byCode: number;
+  byClick: number;
+  refunded: number;
+  /** Buyers as a share of delivered, one decimal. */
+  conversionRate: number;
+  windowDays: number;
+}
+
+// ── Offers: a coupon code per recipient ───────────────────────────────────────
+
+/** "generated": Quolle makes a unique code per recipient. "uploaded": your own codes, one each. */
+export type OfferKind = "generated" | "uploaded";
+
+export interface CreateOfferParams {
+  name: string;
+  /** What the code gets them: "15% off your next order". */
+  description?: string | null;
+  kind: OfferKind;
+  /** Generated codes only: "XMAS" makes XMAS-7KQ2MP4D. */
+  prefix?: string | null;
+  /** ISO 8601. */
+  expiresAt?: string | null;
+  /** Uploaded offers may bring their codes here (up to 10,000). */
+  codes?: string[];
+}
+
+export interface UpdateOfferParams {
+  name?: string;
+  description?: string | null;
+  expiresAt?: string | null;
+  /** true withdraws the offer: its codes stop working and no campaign can use it. */
+  archived?: boolean;
+}
+
+export interface Offer {
+  id: string;
+  name: string;
+  description: string | null;
+  kind: OfferKind;
+  prefix: string | null;
+  expiresAt: string | null;
+  archived: boolean;
+  /** `available` is null for a generated offer: it never runs out. */
+  codes: { total: number; assigned: number; redeemed: number; available: number | null };
+  createdAt: string;
+}
+
+export interface UploadCodesResult {
+  added: number;
+  /** Already in your account. */
+  duplicates: number;
+  /** Not a usable code (3–64 letters, digits, - or _), up to 20 shown. */
+  invalid: string[];
+}
+
+export interface OfferCode {
+  id: string;
+  code: string;
+  email: string | null;
+  campaignId: string | null;
+  assignedAt: string | null;
+  redeemedAt: string | null;
+  orderId: string | null;
+  createdAt: string;
+}
+
+export type OfferCodeStatus = "all" | "available" | "assigned" | "redeemed";
+
+export interface ListOfferCodesParams {
+  status?: OfferCodeStatus;
+  limit?: number;
+  after?: string;
+  before?: string;
+}
+
+export interface OfferCodePage {
+  data: OfferCode[];
+  has_more: boolean;
+}
+
+export interface CodeCheck {
+  code: string;
+  valid: boolean;
+  /** Why not, when not. */
+  reason: "redeemed" | "expired" | "archived" | null;
+  offer: { id: string; name: string; description: string | null; expiresAt: string | null };
+  email: string | null;
+  campaignId: string | null;
+  assignedAt: string | null;
+  redeemedAt: string | null;
+  orderId: string | null;
 }

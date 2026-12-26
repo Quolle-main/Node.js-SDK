@@ -6,6 +6,8 @@ import { ApiKeysResource } from "./apiKeys";
 import { ContactsResource } from "./contacts";
 import { SegmentsResource } from "./segments";
 import { TopicsResource } from "./topics";
+import { PurchasesResource } from "./purchases";
+import { OffersResource } from "./offers";
 import { SuppressionsResource } from "./suppressions";
 import { BlocklistResource } from "./blocklist";
 import { CampaignsResource } from "./campaigns";
@@ -13,7 +15,7 @@ import { AutomationsResource } from "./automations";
 import { TemplatesResource } from "./templates";
 import { RequestLogsResource } from "./requestLogs";
 
-export const VERSION = "1.2.0";
+export const VERSION = "1.3.0";
 
 /** Query-string values; `undefined` and `null` are left out. */
 export type Query = Record<string, string | number | boolean | undefined | null>;
@@ -45,6 +47,8 @@ export class Quolle {
   readonly contacts: ContactsResource;
   readonly segments: SegmentsResource;
   readonly topics: TopicsResource;
+  readonly purchases: PurchasesResource;
+  readonly offers: OffersResource;
   readonly suppressions: SuppressionsResource;
   readonly blocklist: BlocklistResource;
   /** Marketing campaigns (the API's `/v1/broadcasts`). */
@@ -91,6 +95,8 @@ export class Quolle {
     this.contacts = new ContactsResource(this);
     this.segments = new SegmentsResource(this);
     this.topics = new TopicsResource(this);
+    this.purchases = new PurchasesResource(this);
+    this.offers = new OffersResource(this);
     this.suppressions = new SuppressionsResource(this);
     this.blocklist = new BlocklistResource(this);
     this.campaigns = new CampaignsResource(this);

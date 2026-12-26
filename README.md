@@ -339,6 +339,50 @@ await quolle.campaigns.resume(id);   // re-checks the plan, limits and domain, t
 
 If a reason still stands, `resume` throws a `QuolleError` with its `code` (e.g. `subscription_past_due`). A campaign Quolle held (spam complaints, bounces, a failed test batch) has `resumable: false`: contact support, or `cancel` it to skip the rest.
 
+## Offers and purchases
+
+Give every person in a campaign their own coupon code, tell Quolle about your orders, and each campaign's report shows what it earned.
+
+```ts
+// Quolle makes a unique code per recipient: XMAS-7KQ2MP4D
+const { offer } = await quolle.offers.create({
+  name: "Christmas gift",
+  description: "15% off your next order",
+  kind: "generated",
+  prefix: "XMAS",
+  expiresAt: "2026-12-31T23:59:59+01:00",
+});
+
+// Or hand out your own codes, one per recipient
+const own = await quolle.offers.create({ name: "Free delivery", kind: "uploaded", codes: ["SHIP-001", "SHIP-002"] });
+await quolle.offers.uploadCodes(own.offer.id, moreCodes);
+
+// Each recipient's email shows their code where you put {{offerCode}}
+await quolle.campaigns.create({ listId, from, subject: "A gift for you", html: "<p>Your code: {{offerCode}}</p>", offerId: offer.id });
+
+// At checkout
+const check = await quolle.offers.checkCode("XMAS-7KQ2MP4D");   // { valid, reason, email, campaignId, ... }
+if (check.valid) await quolle.offers.redeemCode(check.code, { orderId: "1001" });
+
+// Report each paid order. Safe to retry: the same orderId is recorded once.
+const { purchase, duplicate } = await quolle.purchases.report({
+  orderId: "1001",
+  email: "ada@example.com",
+  amount: 15000,          // ₦15,000.00
+  currency: "NGN",
+  code: "XMAS-7KQ2MP4D",  // optional: credits the campaign that gave it out
+});
+console.log(purchase.campaignId, purchase.attributedBy); // "…", "code"
+
+const campaign = await quolle.campaigns.get(id);
+console.log(campaign.revenue); // { purchases, buyers, revenue: [{ currency, amount }], conversionRate, ... }
+
+await quolle.purchases.list({ campaignId: id });
+await quolle.purchases.refund("1001");   // comes off revenue
+```
+
+A purchase counts for the campaign whose coupon code was used, otherwise for the last campaign the buyer clicked in the 7 days before buying.
+
 ## Automations
 
 ```ts
